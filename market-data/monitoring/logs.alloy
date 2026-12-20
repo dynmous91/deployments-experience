@@ -1,0 +1,15 @@
+// The log files of this project. ../../monitoring/alloy/config.alloy labels and stores the lines.
+local.file_match "files" {
+	path_targets = [
+		// scripts/deploy.sh
+		{"__path__" = "/logs/container/logs/*.jsonl", "service_name" = "market-data", "source" = "service"},
+		// scripts/dev.sh
+		{"__path__" = "/logs/local/*.jsonl", "service_name" = "market-data", "source" = "service"},
+		{"__path__" = "/logs/deployments/deployments.jsonl", "service_name" = "market-data", "source" = "deployments"},
+	]
+}
+
+loki.source.file "files" {
+	targets    = local.file_match.files.targets
+	forward_to = [loki.process.files.receiver]
+}

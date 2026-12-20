@@ -1,0 +1,47 @@
+# The machine and the monitoring itself. Alerts of a project are in its own folder.
+# docs/OPERATIONS.md#alerts says what to do. `owner` is who answers: name them before launch.
+groups:
+  - name: machine
+    labels: { owner: unassigned }
+    rules:
+      - alert: DiskNearlyFull
+        # The disk that Docker sees, or that of the machine itself.
+        expr: min(node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes) < 0.2 or min(host_disk_free_bytes / host_disk_total_bytes) < 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the disk is free"
+          action: Extend the storage
+          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+      - alert: ClockWrong
+        expr: abs(node_timex_offset_seconds) > 0.25
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The clock is off by {{ $value | humanizeDuration }}"
+          action: Fix time synchronisation
+          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+      - alert: MeasurementMissing
+        expr: up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} is not being measured, so its alerts cannot fire"
+          action: Check that its container and port answer
+          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+      - alert: AlertsNotSent
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Alerts could not be sent by {{ $labels.integration }}"
+          action: Check the address in monitoring/alertmanager/webhook_url. Until then, watch the dashboard
+          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+      - alert: LogsNotStored
+        expr: increase(loki_write_dropped_entries_total[10m]) > 0 or increase(log_lines_dropped_total[10m]) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: Log lines are being lost
+          action: Check the space on the disk and the containers loki and alloy
+          runbook: deployments-experiments/docs/OPERATIONS.md#alerts

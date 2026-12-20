@@ -1,0 +1,5 @@
+data/
+backups/
+.env
+monitoring/alertmanager/webhook_url
+.DS_Store

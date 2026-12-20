@@ -1,0 +1,77 @@
+# The service, its database, and the measurement of that database. Every port is reachable from this
+# machine only. ../compose.yaml includes this file: run docker compose in the folder above.
+# The code is in ../../market-data; APP_DIR names another folder.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: market_admin
+      POSTGRES_PASSWORD: local-admin
+      POSTGRES_DB: market
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - history:/var/lib/postgresql
+      - ./db/local-accounts.sql:/docker-entrypoint-initdb.d/local-accounts.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U market_admin -d market"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    profiles: [app]
+    image: ${IMAGE:-market-data:local}
+    build: &build
+      context: ${APP_DIR:-../../market-data}
+      # Seen from the context.
+      dockerfile: ../deployments-experiments/market-data/docker/Dockerfile
+      args: { GIT_REVISION: "${GIT_REVISION:-unknown}" }
+    command: migrate
+    environment:
+      MIGRATION_DATABASE_URL: postgres://market_admin:local-admin@postgres:5432/market
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  service:
+    profiles: [app]
+    image: ${IMAGE:-market-data:local}
+    build: *build
+    restart: unless-stopped
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
+      RECORDER_DATABASE_URL: postgres://recorder:local-recorder@postgres:5432/market
+      HISTORY_DATABASE_URL: postgres://history:local-history@postgres:5432/market
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - queue:/app/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    # The service allows itself 8 s to store its last records.
+    stop_grace_period: 15s
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  postgres-exporter:
+    profiles: [monitoring]
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgres://monitoring:local-monitoring@postgres:5432/market?sslmode=disable
+    mem_limit: 64m
+    logging: *logging
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  # The price history. scripts/backup.sh saves it.
+  history:
+  # Trades that are not stored yet, and the log files of a container.
+  queue:

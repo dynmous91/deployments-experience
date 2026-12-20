@@ -1,0 +1,155 @@
+# Checks the deployment, the image and the monitoring of market-data, whose code is in its
+# own repository. Started by hand with a version, it also publishes the image that passed, unchanged.
+# market-data/docs/OPERATIONS.md#releasing explains how a release reaches a server.
+name: Deployments
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: "Branch, tag or commit of the service", default: developments }
+      version: { description: "Publish the image with this tag, such as v0.1.0. Empty: only check", default: "" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployments-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.version }}
+
+env:
+  APP_REPOSITORY: dynmous91/coin-market-data
+
+jobs:
+  monitoring:
+    name: Monitoring configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run: { working-directory: deployments-experiments }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: deployments-experiments }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: market-data
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ inputs.app_ref || 'developments' }}
+          # Needed only if that repository is private.
+          token: ${{ secrets.APP_TOKEN || github.token }}
+      - run: docker compose --profile app --profile monitoring config --quiet
+      - name: Prometheus settings and alert tests
+        run: |
+          image=$(docker compose --profile monitoring config --format json | jq -r .services.prometheus.image)
+          promtool() { docker run --rm -v "$PWD/monitoring/prometheus:/p:ro" -v "$PWD/market-data/monitoring:/etc/projects/market-data:ro" --entrypoint promtool "$image" "$@"; }
+          promtool check config /p/prometheus.yml
+          promtool test rules /p/alerts.test.yml /etc/projects/market-data/alerts.test.yml
+      - name: Log storage and alert routing settings
+        run: |
+          image() { docker compose --profile monitoring config --format json | jq -r ".services.$1.image"; }
+          docker run --rm -v "$PWD/monitoring/loki:/c:ro" "$(image loki)" -config.file=/c/loki.yml -verify-config
+          docker run --rm -v "$PWD/monitoring/alloy:/c:ro" "$(image alloy)" fmt --test /c/config.alloy
+          docker run --rm -v "$PWD/market-data/monitoring:/c:ro" "$(image alloy)" fmt --test /c/logs.alloy
+          docker run --rm -v "$PWD/monitoring/alertmanager:/c:ro" --entrypoint amtool "$(image alertmanager)" check-config /c/quiet.yml /c/webhook.yml
+      - run: jq -e '.uid and (.panels | length > 0)' monitoring/grafana/dashboards/*.json */monitoring/dashboards/*.json
+      - run: jq -e ".spec.items | length > 0" monitoring/grafana/playlists/*.json */monitoring/playlists/*.json
+      - name: Measurement of the machine
+        run: |
+          python3 -m pip install --quiet --user --break-system-packages psutil
+          python3 monitoring/host/host_metrics.py & sleep 20
+          curl -fsS http://127.0.0.1:9101/metrics > host.txt
+          for part in machine system programs containers software; do grep "^host_measurement_works{part=\"$part\"} 1" host.txt; done
+
+  image:
+    name: Container image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.app.outputs.sha }}
+    defaults:
+      run: { working-directory: deployments-experiments }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: deployments-experiments }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: market-data
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ inputs.app_ref || 'developments' }}
+          # Needed only if that repository is private.
+          token: ${{ secrets.APP_TOKEN || github.token }}
+      - id: app
+        run: echo "sha=$(git -C ../market-data rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: market-data
+          file: deployments-experiments/market-data/docker/Dockerfile
+          load: true
+          tags: market-data:ci
+          build-args: GIT_REVISION=${{ steps.app.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ env.APP_REPOSITORY }}
+            com.client.ci-run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Deployed as on a server. Exchanges may refuse the runner's address, so prices are not checked.
+      - name: Deploy it and open it
+        env: { IMAGE: "market-data:ci", REVISION: "${{ steps.app.outputs.sha }}" }
+        run: |
+          sh market-data/scripts/deploy.sh
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<title>'
+          curl -fsS http://127.0.0.1:8080/v1/markets | jq -e '.quotes | length == 9'
+          curl -fsS http://127.0.0.1:9090/metrics | grep -q "^service_build_info{.*$REVISION"
+      - name: Replace it, refuse a broken version and roll back
+        run: sh market-data/scripts/deploy-test.sh market-data:ci
+      - name: Save the history and restore it
+        run: |
+          sh market-data/scripts/backup.sh
+          sh market-data/scripts/backup.sh restore-test
+      - if: failure()
+        run: docker compose --profile app logs --tail 100
+      - if: inputs.version
+        run: docker save market-data:ci | gzip > image.tar.gz
+      - if: inputs.version
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: image, path: deployments-experiments/image.tar.gz, retention-days: 1, compression-level: 0 }
+
+  publish:
+    name: Publish the release
+    if: inputs.version
+    needs: [monitoring, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      checks: read
+    steps:
+      - name: The code passed its own checks
+        env:
+          GH_TOKEN: ${{ secrets.APP_TOKEN || github.token }}
+          SHA: ${{ needs.image.outputs.sha }}
+        run: |
+          gh api "repos/$APP_REPOSITORY/commits/$SHA/check-runs" |
+            jq -e '.check_runs | length > 0 and all(.conclusion == "success" or .conclusion == "skipped")'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: image }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the tested image
+        env:
+          TARGET: ghcr.io/${{ github.repository_owner }}/market-data:${{ inputs.version }}
+        run: |
+          docker load < image.tar.gz
+          target=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
+          docker tag market-data:ci "$target"
+          docker push "$target"
+          # The digest names exactly this image, even if the tag is moved later.
+          echo "Published \`$(docker image inspect -f '{{index .RepoDigests 0}}' "$target")\` as \`$target\`" >> "$GITHUB_STEP_SUMMARY"

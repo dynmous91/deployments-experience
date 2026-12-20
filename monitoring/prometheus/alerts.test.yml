@@ -1,0 +1,42 @@
+# Proves that each alert fires when it should and stays quiet before that. Run with:
+#   docker run --rm -v "$PWD/monitoring/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /p/alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 10s
+
+tests:
+  - name: a healthy machine raises nothing
+    interval: 10s
+    input_series:
+      - { series: 'node_filesystem_avail_bytes{fstype="ext4",mountpoint="/"}', values: "50x400" }
+      - { series: 'node_filesystem_size_bytes{fstype="ext4",mountpoint="/"}', values: "100x400" }
+      - { series: 'node_timex_offset_seconds', values: "0.01x400" }
+      - { series: 'up{job="market-data"}', values: "1x400" }
+      - { series: 'up{job="host"}', values: "1x400" }
+      - { series: 'alertmanager_notifications_failed_total{integration="webhook"}', values: "0x400" }
+      - { series: 'loki_write_dropped_entries_total', values: "0x400" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 45m, exp_samples: [{ labels: "{}", value: 0 }] }
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 65m, exp_samples: [{ labels: "{}", value: 0 }] }
+
+  - name: everything fails, and each alert waits as long as the design says
+    interval: 10s
+    input_series:
+      - { series: 'node_filesystem_avail_bytes{fstype="ext4",mountpoint="/"}', values: "10x400" }
+      - { series: 'node_filesystem_size_bytes{fstype="ext4",mountpoint="/"}', values: "100x400" }
+      - { series: 'node_timex_offset_seconds', values: "-0.3x400" }
+      - { series: 'up{job="database"}', values: "0x400" }
+      - { series: 'up{job="host"}', values: "1x400" }
+      - { series: 'alertmanager_notifications_failed_total{integration="webhook"}', values: "0+1x400" }
+      - { series: 'loki_write_dropped_entries_total', values: "0+1x400" }
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 20s
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 61m
+        exp_samples:
+          - { labels: '{alertname="DiskNearlyFull"}', value: 1 }
+          - { labels: '{alertname="ClockWrong"}', value: 1 }
+          - { labels: '{alertname="MeasurementMissing"}', value: 1 }
+          - { labels: '{alertname="AlertsNotSent"}', value: 1 }
+          - { labels: '{alertname="LogsNotStored"}', value: 1 }

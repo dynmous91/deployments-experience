@@ -1,0 +1,17 @@
+{
+  "apiVersion": "playlist.grafana.app/v1",
+  "kind": "Playlist",
+  "metadata": {
+    "name": "system"
+  },
+  "spec": {
+    "title": "System",
+    "interval": "30s",
+    "items": [
+      {
+        "type": "dashboard_by_tag",
+        "value": "system"
+      }
+    ]
+  }
+}

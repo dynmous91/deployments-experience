@@ -1,0 +1,33 @@
+// Reads log files, so it needs no access to Docker, and the service does not notice if it or Loki
+// stops. It continues from the same place, and repeats what Loki did not accept for some minutes.
+// The files keep every line for 14 days, whatever happens here.
+// Each project names its files in its folder "monitoring".
+loki.process "files" {
+	stage.json {
+		expressions = {
+			at          = "timestamp || time",
+			level       = "level",
+			environment = "\"deployment.environment.name\" || environment",
+		}
+	}
+	// The time of the event, not of reading it.
+	stage.timestamp {
+		source = "at"
+		format = "RFC3339Nano"
+	}
+	// Few values only. Search for request numbers and events in the line itself.
+	stage.labels {
+		values = {level = "", environment = ""}
+	}
+
+	stage.label_drop {
+		values = ["filename"]
+	}
+	forward_to = [loki.write.store.receiver]
+}
+
+loki.write "store" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

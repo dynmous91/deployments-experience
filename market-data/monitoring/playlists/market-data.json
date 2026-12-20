@@ -1,0 +1,17 @@
+{
+  "apiVersion": "playlist.grafana.app/v1",
+  "kind": "Playlist",
+  "metadata": {
+    "name": "market-data"
+  },
+  "spec": {
+    "title": "Market Data",
+    "interval": "30s",
+    "items": [
+      {
+        "type": "dashboard_by_tag",
+        "value": "market-data"
+      }
+    ]
+  }
+}

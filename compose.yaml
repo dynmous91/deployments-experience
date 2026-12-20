@@ -1,0 +1,157 @@
+# Everything that runs. Each project describes its own containers in its own folder; the monitoring
+# of all of them is here. Every port is reachable from this machine only.
+#
+#   sh scripts/monitoring.sh                          measurements, logs, alerts (profile "monitoring")
+#   sh market-data/scripts/deploy.sh         the service as a container  (profile "app")
+
+# Part of the names of all volumes: another name would start with an empty database.
+name: market-data
+include:
+  - market-data/compose.yaml
+services:
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=1GB
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
+    ports:
+      - "127.0.0.1:9091:9090"
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - ./market-data/monitoring:/etc/projects/market-data:ro
+      - prometheus:/prometheus
+    # Reaches a service started by scripts/dev.sh and one started by scripts/deploy.sh alike.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    mem_limit: 512m
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      retries: 12
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:13.3.3
+    restart: unless-stopped
+    environment:
+      # Anyone on this machine may look. Dashboards are changed in monitoring/grafana, not here.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: local-grafana
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/market-data/market-data.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards/system:ro
+      - ./market-data/monitoring/dashboards:/etc/grafana/dashboards/market-data:ro
+      - grafana:/var/lib/grafana
+    mem_limit: 768m
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      retries: 24
+    depends_on:
+      prometheus: { condition: service_healthy }
+
+  # Opens the customer's side of the service from outside, as a customer would.
+  blackbox:
+    profiles: [monitoring]
+    image: prom/blackbox-exporter:v0.30.0
+    restart: unless-stopped
+    command: --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./monitoring/blackbox:/etc/blackbox:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    mem_limit: 64m
+    logging: *logging
+
+  # Processor, memory and disk of the machine that runs Docker. On a Mac that is Docker's
+  # virtual machine, whose disk holds the database.
+  node-exporter:
+    profiles: [monitoring]
+    image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.filesystem
+      - --collector.timex
+      - --collector.diskstats
+      # Results of backups.
+      - --collector.textfile
+      - --collector.textfile.directory=/metrics/*
+    pid: host
+    volumes:
+      - /:/host:ro
+      - ./market-data/data/metrics:/metrics/market-data:ro
+    mem_limit: 64m
+    logging: *logging
+
+  # Decides who is told about an alert. scripts/monitoring.sh chooses the settings.
+  alertmanager:
+    profiles: [monitoring]
+    image: prom/alertmanager:v0.35.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/${ALERT_ROUTE:-quiet}.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+      - alertmanager:/alertmanager
+    mem_limit: 64m
+    logging: *logging
+
+  loki:
+    profiles: [monitoring]
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./monitoring/loki:/etc/loki:ro
+      - loki:/loki
+    mem_limit: 256m
+    logging: *logging
+
+  # Passes the log files to Loki.
+  alloy:
+    profiles: [monitoring]
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # market-data
+      - ./market-data/monitoring/logs.alloy:/etc/alloy/market-data.alloy:ro
+      - queue:/logs/container:ro
+      - ${APP_DIR:-../market-data}/service/data/logs:/logs/local:ro
+      - ./market-data/data:/logs/deployments:ro
+      - alloy:/var/lib/alloy/data
+    mem_limit: 256m
+    logging: *logging
+
+volumes:
+  prometheus:
+  grafana:
+  alertmanager:
+  loki:
+  alloy:

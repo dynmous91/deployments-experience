@@ -1,0 +1,144 @@
+# The conditions from docs/DESIGN.md#observability of the service.
+# ../docs/OPERATIONS.md#alerts says what to do. `owner` is who answers: name them before launch.
+groups:
+  # Availability as a customer sees it. 99.5% over 30 days is proposed, not agreed, so 0.5% of the
+  # time is the error budget.
+  - name: objectives
+    rules:
+      - record: customer_view:available
+        expr: min(probe_success{job="customer-view"})
+      - record: customer_view:delivered_in_time:ratio_5m
+        expr: sum(rate(publish_delay_seconds_bucket{le=~"1|1.0"}[5m])) / sum(rate(publish_delay_seconds_count[5m]))
+
+  - name: customers
+    labels: { owner: unassigned }
+    rules:
+      - alert: ServiceUnreachable
+        expr: min(probe_success{job="customer-view"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Customers cannot open the page or its prices
+          action: Restart it with "docker compose --profile app restart service", or roll back with "sh market-data/scripts/deploy.sh rollback"
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      # At this speed the budget of 30 days is gone in 2 days (1 h) or 5 days (6 h). The short
+      # windows end the alert soon after the cause is gone.
+      - alert: AvailabilityBudgetBurning
+        expr: >-
+          (1 - avg_over_time(customer_view:available[1h]) > 14.4 * 0.005
+          and 1 - avg_over_time(customer_view:available[5m]) > 14.4 * 0.005)
+          or
+          (1 - avg_over_time(customer_view:available[6h]) > 6 * 0.005
+          and 1 - avg_over_time(customer_view:available[30m]) > 6 * 0.005)
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Customers could not open the service for {{ $value | humanizePercentage }} of the recent past; 0.5% is the proposed limit"
+          action: Compare the interruptions with the service starts and deployments on the dashboard
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: ServiceRestartsOften
+        expr: changes(service_start_time_seconds[15m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "The service started {{ $value }} times in 15 minutes"
+          action: Read service.part_failed and the last lines before each start, or roll back
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: ServiceMemoryHigh
+        expr: process_resident_memory_bytes{job="market-data"} > 200 * 1024 * 1024
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The service uses {{ $value | humanize1024 }}B; the container is stopped at 256 MiB"
+          action: Check the number of viewers. If it keeps growing, restart and report a leak
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: AllExchangesNotLive
+        expr: max(quotation_current) == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: No exchange has a live price
+          action: Check our own network first
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: ExchangeNotLive
+        expr: max by (exchange) (quotation_current) == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.exchange }} has had no live price for 2 minutes"
+          action: Check the exchange's status page and our network path
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: PricesDeliveredLate
+        expr: histogram_quantile(0.95, sum by (le) (rate(publish_delay_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "5% of updates take longer than {{ $value | humanizeDuration }}; the target is 1 s"
+          action: Check viewers, processor and bandwidth
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+
+  - name: exchanges
+    labels: { owner: unassigned }
+    rules:
+      - alert: ExchangeReconnectsOften
+        expr: sum by (exchange) (increase(feed_reconnects_total[10m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.exchange }} reconnected {{ $value | humanize }} times in 10 minutes"
+          action: Read the causes in the feed.disconnected log lines
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: SharedMarketDiffers
+        expr: sum by (pair) (increase(shared_market_trades_total{result="mismatch"}[2m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Binance and Tokocrypto disagree about {{ $labels.pair }} trades"
+          action: Product reviews whether they still share a market
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+
+  - name: history
+    labels: { owner: unassigned }
+    rules:
+      # The delay is read from the database, so it stands still while the database is away. The
+      # time of the last write does not.
+      - alert: RecordingDelayed
+        expr: max(recording_delay_seconds) > 300 or time() - max(history_last_write_timestamp_seconds) > 300
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prices have not been stored for {{ $value | humanizeDuration }}"
+          action: Check the database and the disk queue. Indodax detail is lost after about 45 minutes without collecting
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: GapNotRepaired
+        expr: sum by (exchange, pair) (recording_open_gaps) > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.exchange }} {{ $labels.pair }} has had a gap in its history for an hour"
+          action: Check the exchange's history API and the recording.gap.repair_failed log lines
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: DatabaseDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: The history database does not answer
+          action: Start it. Prices wait in the disk queue for about seven days
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+
+      # Also fires when there has never been a backup.
+      - alert: BackupOverdue
+        expr: time() - backup_last_success_timestamp_seconds > 26 * 3600 or (absent(backup_last_success_timestamp_seconds) and on () up{job="host"} == 1)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The price history has not been saved in the last 26 hours
+          action: Run "sh market-data/scripts/backup.sh" and read its error. Fix this before any other change
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts
+      - alert: RestoreTestOverdue
+        expr: time() - restore_test_last_success_timestamp_seconds > 92 * 86400 or (absent(restore_test_last_success_timestamp_seconds) and on () up{job="host"} == 1)
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: No backup has been proved restorable in the last three months
+          action: Run "sh market-data/scripts/backup.sh restore-test"
+          runbook: deployments-experiments/market-data/docs/OPERATIONS.md#alerts

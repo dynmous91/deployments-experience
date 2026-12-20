@@ -1,0 +1,4 @@
+# Used until someone is on call: alerts appear in Grafana, and nobody is notified.
+route: { receiver: nobody }
+receivers:
+  - name: nobody
