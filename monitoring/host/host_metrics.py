@@ -111,7 +111,7 @@ def programs():
     """The programs that use the most. From ps, which may also see those of other users."""
     global earlier
     now, found, used = time.monotonic(), [], {}
-    for line in output("ps", "-Axo", "pid=,time=,rss=,comm=").splitlines():
+    for line in output("ps", "-A", "-o", "pid=,time=,rss=,comm=").splitlines():
         pid, clock, kibibytes, path = line.split(None, 3)
         used[pid] = (now, seconds(clock))
         before = earlier.get(pid)
