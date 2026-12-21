@@ -1,5 +1,4 @@
-# Proves that each alert fires when it should and stays quiet before that. Run with:
-#   docker run --rm -v "$PWD/monitoring/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /p/alerts.test.yml
+# Proves that each alert fires when it should and stays quiet before that. Run with: sh scripts/check.sh
 rule_files: [alerts.yml]
 evaluation_interval: 10s
 
@@ -12,6 +11,10 @@ tests:
       - { series: 'node_timex_offset_seconds', values: "0.01x400" }
       - { series: 'up{job="market-data"}', values: "1x400" }
       - { series: 'up{job="host"}', values: "1x400" }
+      - { series: 'host_disk_free_bytes', values: "15x400" }
+      - { series: 'host_disk_total_bytes', values: "100x400" }
+      # One failed measurement of the slowest part, which is repeated after 5 minutes.
+      - { series: 'host_measurement_works{part="storage"}', values: "1x100 0x30 1x270" }
       - { series: 'alertmanager_notifications_failed_total{integration="webhook"}', values: "0x400" }
       - { series: 'loki_write_dropped_entries_total', values: "0x400" }
     promql_expr_test:
@@ -26,6 +29,7 @@ tests:
       - { series: 'node_timex_offset_seconds', values: "-0.3x400" }
       - { series: 'up{job="database"}', values: "0x400" }
       - { series: 'up{job="host"}', values: "1x400" }
+      - { series: 'host_measurement_works{part="software"}', values: "0x400" }
       - { series: 'alertmanager_notifications_failed_total{integration="webhook"}', values: "0+1x400" }
       - { series: 'loki_write_dropped_entries_total', values: "0+1x400" }
     promql_expr_test:
@@ -38,5 +42,18 @@ tests:
           - { labels: '{alertname="DiskNearlyFull"}', value: 1 }
           - { labels: '{alertname="ClockWrong"}', value: 1 }
           - { labels: '{alertname="MeasurementMissing"}', value: 1 }
+          - { labels: '{alertname="MeasurementIncomplete"}', value: 1 }
           - { labels: '{alertname="AlertsNotSent"}', value: 1 }
           - { labels: '{alertname="LogsNotStored"}', value: 1 }
+
+  - name: only the disk of the machine itself is nearly full
+    interval: 10s
+    input_series:
+      - { series: 'node_filesystem_avail_bytes{fstype="ext4",mountpoint="/"}', values: "50x60" }
+      - { series: 'node_filesystem_size_bytes{fstype="ext4",mountpoint="/"}', values: "100x60" }
+      - { series: 'host_disk_free_bytes', values: "5x60" }
+      - { series: 'host_disk_total_bytes', values: "100x60" }
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 6m
+        exp_samples: [{ labels: '{alertname="DiskNearlyFull"}', value: 1 }]

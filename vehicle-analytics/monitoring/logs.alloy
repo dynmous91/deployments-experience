@@ -1,0 +1,32 @@
+// The log files of vehicle analytics. ../../monitoring/alloy/config.alloy labels and stores the lines.
+// Every line is JSON; "event" names the step, "spans" the program and the request or job.
+local.file_match "vehicle_files" {
+	path_targets = [
+		// scripts/deploy.sh: server.<day>.jsonl and worker.<day>.jsonl on the data volume
+		{"__path__" = "/logs/vehicle-analytics/logs/*.jsonl", "service_name" = "vehicle-analytics", "source" = "service"},
+		// ../vehicle-analytics/scripts/dev.sh
+		{"__path__" = "/logs/vehicle-analytics-local/*.log", "service_name" = "vehicle-analytics", "source" = "service"},
+		{"__path__" = "/logs/vehicle-analytics-deployments/deployments.jsonl", "service_name" = "vehicle-analytics", "source" = "deployments"},
+	]
+}
+
+loki.source.file "vehicle_files" {
+	targets    = local.file_match.vehicle_files.targets
+	forward_to = [loki.process.vehicle.receiver]
+}
+
+// Which program wrote the line (server or worker), and in which environment: both are in the first
+// span. Two values each, so they are labels; request and job numbers stay in the line.
+loki.process "vehicle" {
+	stage.json {
+		expressions = {
+			role        = "spans[0].role",
+			environment = "spans[0].environment",
+		}
+	}
+
+	stage.labels {
+		values = {role = "", environment = ""}
+	}
+	forward_to = [loki.process.files.receiver]
+}

@@ -1,0 +1,48 @@
+# What Prometheus measures of AI food creative.
+scrape_configs:
+  # The service's private port, through the machine that runs Docker (Docker Desktop passes this on to
+  # 127.0.0.1). On a Linux server, use food-service:8091 instead.
+  - job_name: ai-food-creative
+    static_configs:
+      - targets: ["host.docker.internal:8191"]
+        labels: { instance: ai-food-creative, service: ai-food-creative }
+
+  # The pages and the API opened from outside, as a user would. /health fails while no catalog is live.
+  - job_name: food-customer-view
+    metrics_path: /probe
+    params: { module: [market_page] }
+    static_configs:
+      - targets:
+          - http://host.docker.internal:8190/
+          - http://host.docker.internal:8190/health
+        labels: { service: ai-food-creative }
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__address__], regex: "https?://[^/]+(/.*)", target_label: instance }
+      - { target_label: __address__, replacement: "blackbox:9115" }
+
+  # Whether each local model answers. They run on the Mac itself: ai-food-creative/scripts/models.sh.
+  - job_name: food-models-health
+    metrics_path: /probe
+    params: { module: [market_page] }
+    static_configs:
+      - targets: ["http://host.docker.internal:8093/health"]
+        labels: { model: chat, service: ai-food-creative }
+      - targets: ["http://host.docker.internal:8095/health"]
+        labels: { model: search, service: ai-food-creative }
+      - targets: ["http://host.docker.internal:8096/health"]
+        labels: { model: ingredients, service: ai-food-creative }
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [model], target_label: instance }
+      - { target_label: __address__, replacement: "blackbox:9115" }
+
+  # Queue, speed and cache use inside llama.cpp. Only when scripts/models.sh started them with --metrics.
+  - job_name: food-models
+    static_configs:
+      - targets: ["host.docker.internal:8093"]
+        labels: { model: chat, instance: chat, service: ai-food-creative }
+      - targets: ["host.docker.internal:8095"]
+        labels: { model: search, instance: search, service: ai-food-creative }
+      - targets: ["host.docker.internal:8096"]
+        labels: { model: ingredients, instance: ingredients, service: ai-food-creative }

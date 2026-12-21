@@ -1,0 +1,258 @@
+# The conditions from docs/DESIGN.md#observability and #quality-attributes-and-measurable-targets of
+# the service (../../vehicle-analytics). ../docs/OPERATIONS.md#alerts says what to do.
+# `owner` is who answers: name them before launch. Labels "job" of the service's own metrics arrive
+# as "exported_job", because Prometheus keeps "job" for the scrape job.
+groups:
+  # The design's targets, as one number each, for the dashboard and the alerts below.
+  - name: vehicle-objectives
+    rules:
+      - record: vehicle_owner_view:available
+        expr: min(probe_success{job="vehicle-owner-view"})
+      # Input speed: 95% of batches answered within 0.5 s.
+      - record: vehicle_input:p95_seconds:5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(log_batch_seconds_bucket[5m])))
+      # Page speed: 95% of owner API requests within 0.3 s.
+      - record: vehicle_pages:p95_seconds:5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(vehicle_http_request_duration_seconds_bucket{surface="owners",route=~"/v1/.*"}[5m])))
+      # Trip delay: 95% of trips visible within 2 min of their end.
+      - record: vehicle_trips:published_in_time:ratio_30m
+        expr: sum(rate(trip_publication_delay_seconds_bucket{le="120"}[30m])) / sum(rate(trip_publication_delay_seconds_count[30m]))
+      - record: vehicle_rows:refused:ratio_10m
+        expr: sum(rate(log_rows_refused_total[10m])) / sum(rate(log_rows_total[10m]))
+      - record: vehicle_requests:failed:ratio_10m
+        expr: sum(rate(vehicle_http_requests_total{status="5xx"}[10m])) / sum(rate(vehicle_http_requests_total[10m]))
+      # The log has local days without zone; their midnights are stored as if they were UTC.
+      # Asia/Jakarta is UTC+7 all year, so this is the local clock in the same frame.
+      - record: vehicle:local_time_seconds
+        expr: time() + 7 * 3600
+
+  - name: vehicle-service
+    labels: { owner: unassigned }
+    rules:
+      - alert: VehicleOwnerPageDown
+        expr: vehicle_owner_view:available == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: Owners cannot open the page or its API
+          action: Check "docker compose --profile app ps", then roll back with "sh vehicle-analytics/scripts/deploy.sh rollback"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleProgramDown
+        expr: up{job="vehicle-analytics"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} does not answer on its operation port"
+          action: Read its last log lines; restart it with "docker compose --profile app restart {{ $labels.instance }}"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleDatabaseDown
+        expr: min(vehicle_database_up) == 0 or min(pg_up{job="vehicle-database"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The database of vehicle analytics does not answer. Input is not confirmed, so the platform sends it again
+          action: Check the container vehicle-postgres and the free disk
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleRestartsOften
+        expr: changes(vehicle_start_time_seconds[15m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "The {{ $labels.role }} started {{ $value }} times in 15 minutes"
+          action: Search the log for event service.failed, or roll back
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleRequestsFailing
+        expr: vehicle_requests:failed:ratio_10m > 0.02
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of requests fail; the limit is 2%"
+          action: Check the database first, then the last deployment
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleInputSlow
+        expr: vehicle_input:p95_seconds:5m > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "5% of batches take longer than {{ $value | humanizeDuration }}; the target is 0.5 s"
+          action: Compare input rows per second with the design's 1,500; check database time and connections
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehiclePagesSlow
+        expr: vehicle_pages:p95_seconds:5m > 0.3
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "5% of owner requests take longer than {{ $value | humanizeDuration }}; the target is 0.3 s"
+          action: Find the slow route on the dashboard; check the database
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+
+  - name: vehicle-data
+    labels: { owner: unassigned }
+    rules:
+      # Nothing saved from the stream for 5 minutes in the daytime (06:00 to 22:00 in Jakarta).
+      - alert: VehicleNoData
+        expr: >-
+          (
+            time() - max(log_last_saved_timestamp_seconds{source="stream"}) > 300
+            or (absent(log_last_saved_timestamp_seconds{source="stream"}) and on () max(up{job="vehicle-analytics",instance="vehicle-server"}) == 1)
+          )
+          and on () (hour(vehicle:local_time_seconds) >= 6 and hour(vehicle:local_time_seconds) < 22)
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: No vehicle row was saved from the stream for 5 minutes
+          action: Ask the platform team whether they send; check that port 8101 answers
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleManyRefusals
+        expr: vehicle_rows:refused:ratio_10m > 0.01
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of rows are refused; the limit is 1%"
+          action: Look at the refusal reasons on the dashboard; a changed format is the usual cause
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleFormatChanged
+        expr: increase(log_format_changes_total[10m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: Batches arrive without needed columns and are refused whole
+          action: Search the log for batch.columns_missing; tell the platform team which columns
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      # Over 1% of a day's rows reached us only through the daily file.
+      - alert: VehicleStreamLosesRows
+        expr: sum(increase(log_rows_only_in_file_total[1d])) / sum(increase(log_rows_total{source="stream"}[1d])) > 0.01
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of rows came only through the daily file"
+          action: Check our own refusals and busy answers first, then ask the platform team
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      # Yesterday's daily file not complete by 02:00 local time.
+      - alert: VehicleDailyFileMissing
+        expr: max(daily_files_newest_complete_day) > 0 and on () (vehicle:local_time_seconds - max(daily_files_newest_complete_day) > 26 * 3600)
+        labels: { severity: warning }
+        annotations:
+          summary: The daily file of yesterday is not complete
+          action: Ask the platform team for it. At 05:00 the result files are written from the stream alone
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleDailyFileIncomplete
+        expr: max(daily_files_not_complete) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} daily files are cut off, lack columns or miss over 1% of the stream's rows"
+          action: Search the log for file.not_complete; ask the platform team to send them again
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleConditionsJump
+        # Compared with the six days before; quiet until there are six days to compare with.
+        expr: >-
+          sum(increase(health_conditions_total[1d])) > 10
+          and sum(increase(health_conditions_total[1d])) > 3 * sum(increase(health_conditions_total[6d] offset 1d)) / 6
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} new warnings in a day, three times the weekly normal"
+          action: Check the last rule or platform change before owners are worried
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+
+  - name: vehicle-processing
+    labels: { owner: unassigned }
+    rules:
+      - alert: VehicleWorkDelayed
+        expr: max(work_oldest_seconds) > 300
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "A vehicle has waited {{ $value | humanizeDuration }} for its trips; the limit is 5 minutes"
+          action: Check the worker's log and job times, then database time
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleTripsLate
+        expr: vehicle_trips:published_in_time:ratio_30m < 0.95
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of trips were visible within 2 minutes; the target is 95%"
+          action: Compare vehicles waiting and recalculation time on the dashboard
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleSetAside
+        expr: max(work_set_aside) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} vehicles failed 5 times and are set aside; their trips are not calculated"
+          action: Search the log for recalculate.failed; after the repair run "vehicle-analytics retry"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleJobFailing
+        expr: sum by (exported_job) (increase(worker_failures_total[10m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "The worker's job {{ $labels.exported_job }} failed {{ $value }} times in 10 minutes"
+          action: Search the log for worker.failed with this job
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      # Every job but the hourly one runs at least every 30 s; "recalculate" may be busy for long.
+      - alert: VehicleJobStalled
+        expr: >-
+          time() - worker_job_last_success_timestamp_seconds{exported_job!~"housekeeping|recalculate"} > 600
+          or time() - worker_job_last_success_timestamp_seconds{exported_job="housekeeping"} > 3 * 3600
+        labels: { severity: warning }
+        annotations:
+          summary: "The job {{ $labels.exported_job }} has not finished for {{ $value | humanizeDuration }}"
+          action: Search the log for this job; restart the worker if it hangs
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleOdometerDifference
+        expr: increase(trips_differ_from_odometer_total[1h]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: A trip's distance differs from the odometer by more than allowed, without a gap
+          action: Stop releases of trip rules and examine the vehicle
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      # Result files for yesterday by 06:00 local time.
+      - alert: VehicleResultFilesMissing
+        expr: max(result_files_newest_day) > 0 and on () (vehicle:local_time_seconds - max(result_files_newest_day) > 30 * 3600)
+        labels: { severity: warning }
+        annotations:
+          summary: The client has no result files for yesterday
+          action: Search the log for results and worker.failed
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      # Finished days move to files after 3 days; one still in the database after a 5th day is stuck.
+      - alert: VehicleDayNotMoved
+        expr: max(day_files_newest_day) > 0 and on () (vehicle:local_time_seconds - max(day_files_newest_day) > 5 * 86400)
+        labels: { severity: warning }
+        annotations:
+          summary: No finished day became a day file for 5 days
+          action: Search the log for day.moving without day.moved; check the free disk
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleFilesGrowing
+        expr: max(day_files_bytes) / max(day_files_rows) > 12
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "Day files take {{ $value }} bytes a reading; the experiment measured 8.1 and the limit is 12"
+          action: Look for a new or noisier signal with "vehicle-analytics signals"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+
+  - name: vehicle-recovery
+    labels: { owner: unassigned }
+    rules:
+      - alert: VehicleBackupOverdue
+        expr: >-
+          time() - max(vehicle_backup_last_success_timestamp_seconds) > 26 * 3600
+          or absent(vehicle_backup_last_success_timestamp_seconds) and on () max(up{job="host"}) == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Vehicle analytics was not saved for over 26 hours
+          action: Run "sh vehicle-analytics/scripts/backup.sh"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleRestoreTestOverdue
+        expr: >-
+          time() - max(vehicle_restore_test_last_success_timestamp_seconds) > 92 * 86400
+          or absent(vehicle_restore_test_last_success_timestamp_seconds) and on () max(up{job="host"}) == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: No backup of vehicle analytics was restored in the last three months
+          action: Run "sh vehicle-analytics/scripts/backup.sh restore-test"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts
+      - alert: VehicleDeploymentFailed
+        expr: time() - max(deployment_last_failure_timestamp_seconds{service="vehicle-analytics"}) < 3600
+        labels: { severity: warning }
+        annotations:
+          summary: A deployment of vehicle analytics failed in the last hour
+          action: Read the last line of vehicle-analytics/data/deployments.jsonl and the log of the new version
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/vehicle-analytics/docs/OPERATIONS.md#alerts

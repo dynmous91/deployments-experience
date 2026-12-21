@@ -1,0 +1,118 @@
+# Proves that each alert fires when it should and stays quiet before that. Run with: sh scripts/check.sh
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: a healthy service raises nothing
+    interval: 1m
+    input_series:
+      - { series: 'probe_success{job="food-customer-view",instance="/"}', values: "1x60" }
+      - { series: 'probe_success{job="food-models-health",model="chat"}', values: "1x60" }
+      - { series: 'probe_success{job="food-models-health",model="search"}', values: "1x60" }
+      - { series: 'up{job="ai-food-creative"}', values: "1x60" }
+      - { series: 'mealplan_database_up', values: "1x60" }
+      - { series: 'mealplan_http_requests_total{route="/v1/plans",method="POST",status="2xx"}', values: "0+10x60" }
+      - { series: 'mealplan_http_requests_total{route="/v1/plans",method="POST",status="5xx"}', values: "0x60" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans/matches",le="0.5"}', values: "0+10x60" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans/matches",le="+Inf"}', values: "0+10x60" }
+      - { series: 'mealplan_plans_total{chosen_by="LocalAi"}', values: "0+5x60" }
+      - { series: 'mealplan_plans_total{chosen_by="Basic"}', values: "0x60" }
+      - { series: 'mealplan_ai_calls_total{task="menu",result="ok"}', values: "0+5x60" }
+      - { series: 'mealplan_ai_busy_seconds_today{task="menu"}', values: "600x60" }
+      - { series: 'mealplan_start_time_seconds', values: "0x60" }
+      - { series: 'process_resident_memory_bytes{job="ai-food-creative"}', values: "20000000x60" }
+      - { series: 'mealplan_pipeline_last_success_timestamp_seconds', values: "0x60" }
+      - { series: 'mealplan_pipeline_last_run_timestamp_seconds{kind="changes",result="published"}', values: "0x60" }
+      - { series: 'mealplan_catalog_recipes{state="all"}', values: "1400x60" }
+      - { series: 'mealplan_catalog_recipes_without_vector', values: "0x60" }
+      - { series: 'mealplan_review_oldest_waiting_timestamp_seconds', values: "0x60" }
+      - { series: 'food_backup_last_success_timestamp_seconds', values: "0x60" }
+      - { series: 'food_restore_test_last_success_timestamp_seconds', values: "0x60" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 59m, exp_samples: [{ labels: "{}", value: 0 }] }
+
+  - name: the service, the AI and the catalog fail, and each alert waits as long as the design says
+    interval: 1m
+    input_series:
+      - { series: 'probe_success{job="food-customer-view",instance="/"}', values: "0x40" }
+      - { series: 'probe_success{job="food-models-health",model="chat"}', values: "0x40" }
+      - { series: 'probe_success{job="food-models-health",model="ingredients"}', values: "0x40" }
+      - { series: 'up{job="ai-food-creative"}', values: "1x40" }
+      - { series: 'mealplan_database_up', values: "0x40" }
+      - { series: 'mealplan_http_requests_total{route="/v1/plans",method="POST",status="2xx"}', values: "0+10x40" }
+      - { series: 'mealplan_http_requests_total{route="/v1/plans",method="POST",status="5xx"}', values: "0+10x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans/matches",le="0.5"}', values: "0x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans/matches",le="1"}', values: "0+10x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans/matches",le="+Inf"}', values: "0+10x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans",le="10"}', values: "0x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans",le="15"}', values: "0+10x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/plans",le="+Inf"}', values: "0+10x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/conversations/{id}/messages",le="8"}', values: "0x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/conversations/{id}/messages",le="9.5"}', values: "0+10x40" }
+      - { series: 'mealplan_http_request_duration_seconds_bucket{route="/v1/conversations/{id}/messages",le="+Inf"}', values: "0+10x40" }
+      - { series: 'mealplan_plans_total{chosen_by="LocalAi"}', values: "0x40" }
+      - { series: 'mealplan_plans_total{chosen_by="Basic"}', values: "0+5x40" }
+      - { series: 'mealplan_ai_calls_total{task="menu",result="ok"}', values: "0+1x40" }
+      - { series: 'mealplan_ai_calls_total{task="menu",result="timeout"}', values: "0+5x40" }
+      - { series: 'mealplan_ai_busy_seconds_today{task="menu"}', values: "20000x40" }
+      - { series: 'mealplan_start_time_seconds', values: "0+60x40" }
+      - { series: 'process_resident_memory_bytes{job="ai-food-creative"}', values: "230000000x40" }
+      - { series: 'mealplan_pipeline_last_success_timestamp_seconds', values: "0x40" }
+      - { series: 'mealplan_pipeline_last_run_timestamp_seconds{kind="changes",result="failed"}', values: "0x40" }
+      - { series: 'mealplan_catalog_recipes{state="all"}', values: "1000x40" }
+      - { series: 'mealplan_catalog_recipes_without_vector', values: "50x40" }
+      - { series: 'food_backup_last_success_timestamp_seconds', values: "0x40" }
+      - { series: 'food_restore_test_last_success_timestamp_seconds', values: "0x40" }
+    promql_expr_test:
+      # Immediately: only what has no waiting time.
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 0m
+        exp_samples:
+          - { labels: '{alertname="FoodAiBusyHigh"}', value: 1 }
+          - { labels: '{alertname="FoodPipelineFailed"}', value: 1 }
+      # The ingredient model is not needed by users, so it raises nothing.
+      - expr: count(ALERTS{alertname="FoodModelDown"}) by (model)
+        eval_time: 5m
+        exp_samples: [{ labels: '{model="chat"}', value: 1 }]
+      - expr: count by (alertname) (ALERTS{alertstate="firing",alertname=~"FoodSlow.*"})
+        eval_time: 10m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 30m
+        exp_samples:
+          - { labels: '{alertname="FoodServiceUnreachable"}', value: 1 }
+          - { labels: '{alertname="FoodAvailabilityBudgetBurning"}', value: 1 }
+          - { labels: '{alertname="FoodServiceErrors"}', value: 1 }
+          - { labels: '{alertname="FoodSlowMatchCounts"}', value: 1 }
+          - { labels: '{alertname="FoodSlowPlans"}', value: 1 }
+          - { labels: '{alertname="FoodSlowChat"}', value: 1 }
+          - { labels: '{alertname="FoodServiceRestartsOften"}', value: 1 }
+          - { labels: '{alertname="FoodServiceMemoryHigh"}', value: 1 }
+          - { labels: '{alertname="FoodDatabaseDown"}', value: 1 }
+          - { labels: '{alertname="FoodLocalAiFailing"}', value: 1 }
+          - { labels: '{alertname="FoodAiCallsFailing"}', value: 1 }
+          - { labels: '{alertname="FoodModelDown"}', value: 1 }
+          - { labels: '{alertname="FoodAiBusyHigh"}', value: 1 }
+          - { labels: '{alertname="FoodPipelineFailed"}', value: 1 }
+          - { labels: '{alertname="FoodVectorsMissing"}', value: 1 }
+
+  - name: nothing is published, saved or reviewed for days
+    interval: 1h
+    input_series:
+      - { series: 'mealplan_pipeline_last_success_timestamp_seconds', values: "0x2300" }
+      - { series: 'mealplan_review_oldest_waiting_timestamp_seconds', values: "0x2300" }
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 25h
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 27h
+        exp_samples:
+          - { labels: '{alertname="FoodCatalogStale"}', value: 1 }
+          - { labels: '{alertname="FoodBackupOverdue"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing",alertname="FoodReviewWaiting"})
+        eval_time: 169h
+        exp_samples: [{ labels: '{alertname="FoodReviewWaiting"}', value: 1 }]
+      - expr: count by (alertname) (ALERTS{alertstate="firing",alertname="FoodRestoreTestOverdue"})
+        eval_time: 2209h
+        exp_samples: [{ labels: '{alertname="FoodRestoreTestOverdue"}', value: 1 }]

@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1
+# The simulated cars that the owner page can start (demo/simulator_service.py). Only the Python standard
+# library: no packages to install. The context is the code folder, like docker/Dockerfile.
+FROM python:3.13-slim
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY simulation/simulator.py simulation/fleet.toml simulation/
+COPY demo/simulator_service.py demo/
+ARG GIT_REVISION=unknown
+LABEL org.opencontainers.image.revision=$GIT_REVISION \
+      org.opencontainers.image.title=vehicle-simulator
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SIMULATOR_LISTEN=0.0.0.0:8104
+USER 10001
+EXPOSE 8104
+ENTRYPOINT ["python3", "demo/simulator_service.py"]

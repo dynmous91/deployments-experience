@@ -1,0 +1,952 @@
+{
+ "uid": "ai-food-creative-llm-logs",
+ "title": "AI Food Creative \u00b7 Logs: local AI",
+ "description": "Lines of the AI service and the local models, with speed, prompt size and answers by timestamp. Model lines are stamped when read, within seconds.",
+ "tags": [
+  "ai-food-creative",
+  "logs",
+  "local-ai",
+  "llm"
+ ],
+ "schemaVersion": 41,
+ "version": 1,
+ "editable": false,
+ "timezone": "browser",
+ "refresh": "30s",
+ "time": {
+  "from": "now-3h",
+  "to": "now"
+ },
+ "graphTooltip": 1,
+ "links": [
+  {
+   "title": "AI food creative",
+   "type": "dashboards",
+   "tags": [
+    "ai-food-creative"
+   ],
+   "asDropdown": false,
+   "includeVars": false,
+   "keepTime": true,
+   "targetBlank": false,
+   "icon": "external link",
+   "tooltip": "",
+   "url": ""
+  },
+  {
+   "title": "All dashboards",
+   "type": "dashboards",
+   "tags": [],
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": true,
+   "targetBlank": false,
+   "icon": "external link",
+   "tooltip": "",
+   "url": ""
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "type": "custom",
+    "name": "model",
+    "label": "Model",
+    "query": "All : chat|search|ingredients, Chat : chat, Search : search, Ingredients : ingredients",
+    "multi": false,
+    "includeAll": false,
+    "current": {
+     "text": "All",
+     "value": "chat|search|ingredients"
+    },
+    "options": [
+     {
+      "selected": true,
+      "text": "All",
+      "value": "chat|search|ingredients"
+     },
+     {
+      "selected": false,
+      "text": "Chat",
+      "value": "chat"
+     },
+     {
+      "selected": false,
+      "text": "Search",
+      "value": "search"
+     },
+     {
+      "selected": false,
+      "text": "Ingredients",
+      "value": "ingredients"
+     }
+    ],
+    "hide": 0
+   },
+   {
+    "type": "textbox",
+    "name": "search",
+    "label": "Search",
+    "query": "",
+    "current": {
+     "text": "",
+     "value": ""
+    },
+    "options": [
+     {
+      "selected": true,
+      "text": "",
+      "value": ""
+     }
+    ],
+    "hide": 0
+   }
+  ]
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Service started",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "enable": true,
+    "iconColor": "#5794f2",
+    "expr": "mealplan_start_time_seconds * 1000 * on (instance) group_left (revision) mealplan_build_info",
+    "useValueForTime": true,
+    "step": "30s",
+    "titleFormat": "Service started",
+    "textFormat": "Revision {{revision}}"
+   },
+   {
+    "name": "Deployments",
+    "datasource": {
+     "type": "loki",
+     "uid": "loki"
+    },
+    "enable": true,
+    "iconColor": "#b877d9",
+    "expr": "{service_name=\"ai-food-creative\", source=\"deployments\"} | json | line_format `{{.action}} {{.outcome}}: {{.toRevision}}`",
+    "titleFormat": "Deployment",
+    "instant": false
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "row",
+   "title": "Volume",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 2,
+   "type": "timeseries",
+   "title": "Lines per minute",
+   "description": "AI service and each model",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (source, model) (count_over_time({service_name=\"ai-food-creative\", source=~\"ai|model\"} [1m]))",
+     "legendFormat": "{{source}} {{model}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "AI service events per minute",
+   "description": "ai.answered, ai.rules, ai.ask_user, ai.bad_answer, ai.unavailable",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 1,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (event) (count_over_time({service_name=\"ai-food-creative\", source=\"ai\"} | pattern \"<_> <lvl> <event> <_>\" | logfmt | __error__=\"\" | event=~\"ai\\\\..*\" [1m]))",
+     "legendFormat": "{{event}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Warnings and errors per minute",
+   "description": "AI service WARNING/ERROR lines and model W/E lines",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 1,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (source) (count_over_time({service_name=\"ai-food-creative\", source=~\"ai|model\"} |~ \" (WARNING|ERROR|W|E) \" [1m]))",
+     "legendFormat": "{{source}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "None in this period",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 5,
+   "type": "row",
+   "title": "Metrics from the logs, by timestamp",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Writing speed from model logs",
+   "description": "Tokens per second of each answer, as llama.cpp printed it",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "avg by (model) (avg_over_time({service_name=\"ai-food-creative\", source=\"model\", model=~\"$model\"} |= \"eval time\" | regexp \"(?P<phase>prompt eval|eval) time = +(?P<ms>[0-9.]+) ms / +(?P<tokens>[0-9]+) tokens.*?(?P<tps>[0-9.]+) tokens per second\" | __error__=\"\" | phase=\"eval\" | unwrap tps [$__interval]))",
+     "legendFormat": "{{model}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Prompt size from model logs",
+   "description": "Tokens read per request (cached prompt parts excluded)",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 9,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "max by (model) (max_over_time({service_name=\"ai-food-creative\", source=\"model\", model=~\"$model\"} |= \"eval time\" | regexp \"(?P<phase>prompt eval|eval) time = +(?P<ms>[0-9.]+) ms / +(?P<tokens>[0-9]+) tokens.*?(?P<tps>[0-9.]+) tokens per second\" | __error__=\"\" | phase=\"prompt eval\" | unwrap tokens [$__interval]))",
+     "legendFormat": "{{model}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "AI service answer time and tokens",
+   "description": "ms and tokens of each answer from the AI service log",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 9,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "avg by (task) (avg_over_time({service_name=\"ai-food-creative\", source=\"ai\"} | pattern \"<_> <lvl> <event> <_>\" | logfmt | __error__=\"\" | event=\"ai.answered\" | unwrap ms [$__interval]))",
+     "legendFormat": "{{task}} ms",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (task) (sum_over_time({service_name=\"ai-food-creative\", source=\"ai\"} | pattern \"<_> <lvl> <event> <_>\" | logfmt | __error__=\"\" | event=\"ai.answered\" | unwrap tokens_out [$__interval]))",
+     "legendFormat": "{{task}} tokens out",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "B"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "table",
+   "title": "Model requests: timestamps",
+   "description": "Each request a model served: phase (reading the prompt or writing), time, tokens and speed",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"model\", model=~\"$model\"} |= \"eval time\" | regexp \"(?P<phase>prompt eval|eval) time = +(?P<ms>[0-9.]+) ms / +(?P<tokens>[0-9]+) tokens.*?(?P<tps>[0-9.]+) tokens per second\" | __error__=\"\" | line_format \"{\\\"model\\\":\\\"{{.model}}\\\",\\\"phase\\\":\\\"{{.phase}}\\\",\\\"ms\\\":\\\"{{.ms}}\\\",\\\"tokens\\\":\\\"{{.tokens}}\\\",\\\"tokens per s\\\":\\\"{{.tps}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "table",
+   "title": "AI service answers: timestamps",
+   "description": "Task, instructions version, action, time and tokens of each answer",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"ai\"} | pattern \"<_> <lvl> <event> <_>\" | logfmt | __error__=\"\" | event=\"ai.answered\" | line_format \"{\\\"task\\\":\\\"{{.task}}\\\",\\\"action\\\":\\\"{{.action}}\\\",\\\"ms\\\":\\\"{{.ms}}\\\",\\\"tokens in\\\":\\\"{{.tokens_in}}\\\",\\\"tokens out\\\":\\\"{{.tokens_out}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "table",
+   "title": "Rules corrections and questions: timestamps",
+   "description": "ai.rules: fields the rules changed in an answer. ai.ask_user: why the user was asked. ai.bad_answer: the model broke the agreed form",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 24,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"ai\"} | pattern \"<_> <lvl> <event> <_>\" | logfmt | __error__=\"\" | event=~\"ai.(rules|ask_user|bad_answer|unavailable)\" | line_format \"{\\\"event\\\":\\\"{{.event}}\\\",\\\"action\\\":\\\"{{.action}}\\\",\\\"changed\\\":\\\"{{.changed}}\\\",\\\"why\\\":\\\"{{.why}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "row",
+   "title": "Search the lines",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 32,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 13,
+   "type": "logs",
+   "title": "AI service",
+   "description": "The Python service that turns a message, a recipe list or an ingredient line into one checked answer",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 33,
+    "w": 12,
+    "h": 14
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"ai\"} |~ \"$search\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   }
+  },
+  {
+   "id": 14,
+   "type": "logs",
+   "title": "Models",
+   "description": "llama.cpp lines of the chosen models: loading, sleeping, each request's timing",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 33,
+    "w": 12,
+    "h": 14
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"model\", model=~\"$model\"} |~ \"$search\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   }
+  }
+ ]
+}

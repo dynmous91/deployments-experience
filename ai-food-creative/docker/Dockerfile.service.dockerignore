@@ -1,0 +1,10 @@
+*
+!app
+!web
+!database
+!contracts
+!catalog
+app/target
+web/node_modules
+web/dist
+**/.env

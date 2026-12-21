@@ -6,7 +6,7 @@ Everything needed to run, deploy, measure, save and restore [the service](../../
 
 | Command | Purpose |
 | --- | --- |
-| `sh market-data/scripts/dev.sh` | Starts the database, then builds and runs the code. Needs Rust |
+| `sh market-data/scripts/dev.sh` | Starts the database, then builds and runs the code, and the page if needed. Needs Rust and Node 22.12 |
 | `sh market-data/scripts/stop.sh` | Stops a running copy |
 | `sh market-data/scripts/deploy.sh` | Runs the production image instead; returns to the version before if the new one does not work |
 | `sh market-data/scripts/deploy.sh rollback` | Returns to the version before |
@@ -26,7 +26,10 @@ Everything needed to run, deploy, measure, save and restore [the service](../../
 | `db/local-accounts.sql` | Accounts of a new local database |
 | `db/monitoring-account.sql` | The account that measures the database; cannot read prices |
 | `db/fingerprint.sql` | Describes the content of the database, to prove that a restored copy is complete |
-| `scripts/` | The commands above, and `deploy-test.sh`, which proves that deploying and returning work |
+| `scripts/` | The commands above |
+| `scripts/deploy-test.sh` | Proves that deploying and returning work |
+| `scripts/prepare-monitoring.sh` | Prepares folders and the database account; the monitoring runs it at every start |
+| `scripts/common.sh` | Read by the others: where the code is |
 | `monitoring/dashboards/market-data.json` | The [dashboard](http://127.0.0.1:3001/d/market-data) |
 | `monitoring/playlists/market-data.json` | Its playlist |
 | `monitoring/alerts.yml`, `alerts.test.yml` | 14 alerts and the availability measurements, with tests |
@@ -38,6 +41,20 @@ Everything needed to run, deploy, measure, save and restore [the service](../../
 | `backups/` | Saved copies: daily for 35 days, monthly for a year |
 
 `.env`, `data/` and `backups/` are not for Git.
+
+## Settings
+
+All have working defaults. Give them before a command, such as `IMAGE=... sh market-data/scripts/deploy.sh`, or where the table says.
+
+| Setting | Meaning | Default | Set it in |
+| --- | --- | --- | --- |
+| `APP_DIR` | Folder with the code of the service, relative to where you run the command | `../market-data` beside this repository | The command |
+| `IMAGE` | An image that was already built, for `deploy.sh` | Built from the code | The command |
+| `DEPLOYMENT_ENVIRONMENT` | `local`, `staging` or `production`; shown in the log, dashboards and alerts | `local` | `.env` |
+| `MIGRATION_DATABASE_URL`, `RECORDER_DATABASE_URL`, `HISTORY_DATABASE_URL` | Databases and accounts that `dev.sh` uses. A container has its own in `compose.yaml` | The local database | `.env` |
+| `DATABASE_URL` | Database server for the tests of the code | The local database | `.env` |
+
+Those of the log are in [Operations](docs/OPERATIONS.md#reading-the-log), and those of the service itself in `service/config/default.toml` of its code.
 
 ## What runs
 
@@ -72,6 +89,8 @@ Everything needed to run, deploy, measure, save and restore [the service](../../
 | Grafana, Prometheus, log storage, alert sending, measurement of the machine | `../compose.yaml` and `../monitoring` |
 
 ## Not done yet
+
+The [limits](../README.md#limits) of all deployments have the complete list. For this project:
 
 - Backups are made only when you run the command, and are kept only on this machine.
 - Nobody is named as owner or on call, and alerts are not sent to anyone.

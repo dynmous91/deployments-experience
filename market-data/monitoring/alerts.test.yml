@@ -1,5 +1,4 @@
-# Proves that each alert fires when it should and stays quiet before that. Run with:
-#   docker run --rm -v "$PWD/market-data/monitoring:/p:ro" --entrypoint promtool prom/prometheus:v3.16.0 test rules /p/alerts.test.yml
+# Proves that each alert fires when it should and stays quiet before that. Run with: sh scripts/check.sh
 rule_files: [alerts.yml]
 evaluation_interval: 10s
 

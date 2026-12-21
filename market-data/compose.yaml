@@ -4,6 +4,8 @@
 services:
   postgres:
     image: postgres:18
+    # Comes back with Docker, as the service does, which would otherwise record to disk only.
+    restart: unless-stopped
     environment:
       POSTGRES_USER: market_admin
       POSTGRES_PASSWORD: local-admin
@@ -13,10 +15,15 @@ services:
     volumes:
       - history:/var/lib/postgresql
       - ./db/local-accounts.sql:/docker-entrypoint-initdb.d/local-accounts.sql:ro
+    # Over the network, because the socket already answers while a new database is being prepared.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U market_admin -d market"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U market_admin -d market"]
       interval: 2s
       retries: 30
+    # No memory limit: none has been measured, and the history must not be stopped by a guess.
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
 
   migrate:
     profiles: [app]
@@ -52,9 +59,7 @@ services:
     mem_limit: 256m
     # The service allows itself 8 s to store its last records.
     stop_grace_period: 15s
-    logging: &logging
-      driver: json-file
-      options: { max-size: 10m, max-file: "5" }
+    logging: *logging
     depends_on:
       postgres: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }

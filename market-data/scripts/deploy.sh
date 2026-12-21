@@ -8,10 +8,12 @@
 #
 # Every attempt is recorded in data/deployments.jsonl.
 set -eu
-cd "$(dirname "$0")/.."
-# The service that is deployed, and the description of everything that runs.
-APP_DIR=$(cd "${APP_DIR:-../../market-data}" && pwd)
-export APP_DIR COMPOSE_FILE="${COMPOSE_FILE:-$PWD/../compose.yaml}"
+. "$(dirname "$0")/common.sh"
+# Compose reads .env for the service; the record below must name the same environment.
+if [ -z "${DEPLOYMENT_ENVIRONMENT:-}" ] && [ -f .env ]; then
+  DEPLOYMENT_ENVIRONMENT=$(sed -n 's/^DEPLOYMENT_ENVIRONMENT=//p' .env)
+fi
+export DEPLOYMENT_ENVIRONMENT="${DEPLOYMENT_ENVIRONMENT:-local}"
 # The version to return to. Changes only after a different version has proved to work.
 previous=market-data:previous
 # What ran when this deployment began. The tag keeps Docker from deleting it.
@@ -58,7 +60,7 @@ record() {
   mkdir -p data
   # ciRun is the GitHub run that built and tested the image; empty for one built here.
   printf '{"time":"%s","id":"%s","environment":"%s","action":"%s","outcome":"%s","fromRevision":"%s","toRevision":"%s","fromImage":"%s","toImage":"%s","ciRun":"%s"}\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$id" "${DEPLOYMENT_ENVIRONMENT:-local}" "$action" "$outcome" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$id" "$DEPLOYMENT_ENVIRONMENT" "$action" "$outcome" \
     "$([ -z "$from" ] || revision "$from")" "$([ -z "$to" ] || revision "$to")" "$from" "$to" \
     "$([ -z "$to" ] || label "$to" com.client.ci-run)" \
     >> data/deployments.jsonl
@@ -76,7 +78,11 @@ if [ "${1:-}" = rollback ]; then
   [ "$to" != "$from" ] || { echo "The previous version is already running; none older is kept." >&2; exit 1; }
   # The old image must not run `migrate`: it does not know newer migrations. They only ever add,
   # so the old version still works with the new schema.
-  start "$previous"
+  if ! { start "$previous" && works; }; then
+    echo "The previous version was started but does not work. Its last lines:" >&2
+    docker compose --profile app logs --tail 20 service >&2
+    exit 1
+  fi
   outcome=succeeded
   echo "The previous version is running: $(revision "$to")"
   exit 0

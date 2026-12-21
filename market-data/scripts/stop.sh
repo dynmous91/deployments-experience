@@ -2,8 +2,8 @@
 # Stops a running copy of the service, so that its ports are free. Does nothing if none runs.
 # Other programs are never stopped; a port they hold is reported as an error.
 set -eu
-cd "$(dirname "$0")/.."
-cd "${APP_DIR:-../../market-data}/service"
+. "$(dirname "$0")/common.sh"
+cd "$APP_DIR/service"
 config=${CONFIG_FILE:-config/default.toml}
 ports=$(sed -nE 's/^(public|private)_addr *= *".*:([0-9]+)".*/\2/p' "$config")
 [ -n "$ports" ] || { echo "No ports found in $config" >&2; exit 1; }

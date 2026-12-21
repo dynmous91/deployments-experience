@@ -1,15 +1,17 @@
 #!/bin/sh
-# Starts the dashboards, measurements, log storage and alerts next to the local database. The
-# service is not touched; they measure whichever copy answers on port 9090.
+# Starts the dashboards, measurements, log storage and alerts of all projects. The services are not
+# touched; the monitoring measures whichever copy answers.
 #
 #   sh scripts/monitoring.sh stop    stop them; what they stored stays
 #
 # To have alerts sent, put a webhook address in monitoring/alertmanager/webhook_url.
 set -eu
-cd "$(dirname "$0")/.."
-# The service that is deployed.
-APP_DIR=$(cd "${APP_DIR:-../market-data}" && pwd)
+top=$(cd "$(dirname "$0")/.." && pwd)
+# The code of market-data, whose log files are collected. Found before the folder changes, so that a
+# relative APP_DIR means what it means to the caller.
+APP_DIR=$(cd "${APP_DIR:-$top/../market-data}" && pwd)
 export APP_DIR
+cd "$top"
 # Measures the machine itself: monitoring/host/host_metrics.py.
 pid_file=data/host-metrics.pid
 stop_host() {
@@ -20,7 +22,8 @@ stop_host() {
   esac
   rm -f "$pid_file"
 }
-tools="prometheus grafana blackbox postgres-exporter node-exporter alertmanager loki alloy"
+# Every container of the profile "monitoring", also those of the projects; not the databases.
+tools=$(docker compose --profile monitoring config --services | grep -vxF "$(docker compose config --services)")
 if [ "${1:-}" = stop ]; then
   stop_host
   # First, while Loki still accepts the lines it has read.
@@ -28,8 +31,7 @@ if [ "${1:-}" = stop ]; then
   # shellcheck disable=SC2086
   exec docker compose --profile monitoring stop $tools
 fi
-# Docker would create missing folders as another user.
-mkdir -p data market-data/data/metrics "$APP_DIR/service/data/logs"
+mkdir -p data
 if [ -s monitoring/alertmanager/webhook_url ]; then ALERT_ROUTE=webhook; else ALERT_ROUTE=quiet; fi
 export ALERT_ROUTE
 # Shown with every alert. The project sets it.
@@ -37,8 +39,8 @@ if [ -f market-data/.env ]; then
   named=$(sed -n 's/^DEPLOYMENT_ENVIRONMENT=//p' market-data/.env)
 fi
 export DEPLOYMENT_ENVIRONMENT="${DEPLOYMENT_ENVIRONMENT:-${named:-local}}"
-docker compose up -d --wait postgres
-docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U market_admin -d market < market-data/db/monitoring-account.sql
+# What only a project knows how to prepare, such as an account that measures its database.
+for prepare in */scripts/prepare-monitoring.sh; do sh "$prepare"; done
 # shellcheck disable=SC2086
 docker compose --profile monitoring up -d --wait $tools
 # Grafana reads dashboards from files, but playlists only through its API: change each, or create it.
@@ -58,7 +60,7 @@ if python3 -c 'import psutil' 2>/dev/null; then
   nohup python3 monitoring/host/host_metrics.py > data/host-metrics.log 2>&1 &
   echo $! > "$pid_file"
 else
-  echo "The live system page stays empty without psutil. Install it with: python3 -m pip install psutil" >&2
+  echo "The live system page stays empty without psutil. Install it with: python3 -m pip install -r monitoring/host/requirements.txt" >&2
 fi
 echo "Overview:    http://127.0.0.1:3001"
 echo "System, log: http://127.0.0.1:3001/d/market-data-live"

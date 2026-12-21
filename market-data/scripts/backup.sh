@@ -3,24 +3,22 @@
 #
 #   sh market-data/scripts/backup.sh                 save it; the service keeps running
 #   sh market-data/scripts/backup.sh restore-test    restore the newest copy to an empty, temporary database
-#                                        and compare it with what was saved
+#                                                   and compare it with what was saved
 #
 # Daily copies are kept for 35 days, and the first of each month for a year. They are on this
 # machine and not encrypted: docs/OPERATIONS.md#backup-and-restore says what production needs.
 set -eu
 umask 077
-cd "$(dirname "$0")/.."
-# The service that is deployed, and the description of everything that runs.
-APP_DIR=$(cd "${APP_DIR:-../../market-data}" && pwd)
-export APP_DIR COMPOSE_FILE="${COMPOSE_FILE:-$PWD/../compose.yaml}"
+. "$(dirname "$0")/common.sh"
 daily=backups/daily
 monthly=backups/monthly
 began=$(date +%s)
 query="psql -qAt -v ON_ERROR_STOP=1 -U market_admin -d market"
 
 # Read by the monitoring. Replaced as a whole, so that it is never read half-written.
+# Only the copies are private: the monitoring runs as another user and must open this folder.
 publish() {
-  mkdir -p data/metrics
+  (umask 022 && mkdir -p data/metrics)
   cat > "data/metrics/$1.tmp"
   chmod 644 "data/metrics/$1.tmp"
   mv "data/metrics/$1.tmp" "data/metrics/$1.prom"

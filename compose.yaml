@@ -8,6 +8,8 @@
 name: market-data
 include:
   - market-data/compose.yaml
+  - ai-food-creative/compose.yaml
+  - vehicle-analytics/compose.yaml
 services:
   prometheus:
     profiles: [monitoring]
@@ -24,6 +26,8 @@ services:
     volumes:
       - ./monitoring/prometheus:/etc/prometheus:ro
       - ./market-data/monitoring:/etc/projects/market-data:ro
+      - ./ai-food-creative/monitoring:/etc/projects/ai-food-creative:ro
+      - ./vehicle-analytics/monitoring:/etc/projects/vehicle-analytics:ro
       - prometheus:/prometheus
     # Reaches a service started by scripts/dev.sh and one started by scripts/deploy.sh alike.
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -55,6 +59,8 @@ services:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/etc/grafana/dashboards/system:ro
       - ./market-data/monitoring/dashboards:/etc/grafana/dashboards/market-data:ro
+      - ./ai-food-creative/monitoring/dashboards:/etc/grafana/dashboards/ai-food-creative:ro
+      - ./vehicle-analytics/monitoring/dashboards:/etc/grafana/dashboards/vehicle-analytics:ro
       - grafana:/var/lib/grafana
     mem_limit: 768m
     logging: *logging
@@ -99,6 +105,8 @@ services:
     volumes:
       - /:/host:ro
       - ./market-data/data/metrics:/metrics/market-data:ro
+      - ./ai-food-creative/data/metrics:/metrics/ai-food-creative:ro
+      - ./vehicle-analytics/data/metrics:/metrics/vehicle-analytics:ro
     mem_limit: 64m
     logging: *logging
 
@@ -145,6 +153,16 @@ services:
       - queue:/logs/container:ro
       - ${APP_DIR:-../market-data}/service/data/logs:/logs/local:ro
       - ./market-data/data:/logs/deployments:ro
+      # ai-food-creative
+      - ./ai-food-creative/monitoring/logs.alloy:/etc/alloy/ai-food-creative.alloy:ro
+      - ./ai-food-creative/data:/logs/ai-food-creative:ro
+      # the local models write here: ../ai-food-creative/scripts/models.sh
+      - ${FOOD_APP_DIR:-../ai-food-creative}/logs:/logs/ai-food-creative-models:ro
+      # vehicle-analytics: files of the containers, of scripts/dev.sh, and the deployment record
+      - ./vehicle-analytics/monitoring/logs.alloy:/etc/alloy/vehicle-analytics.alloy:ro
+      - vehicle-data:/logs/vehicle-analytics:ro
+      - ${VEHICLE_APP_DIR:-../vehicle-analytics}/data:/logs/vehicle-analytics-local:ro
+      - ./vehicle-analytics/data:/logs/vehicle-analytics-deployments:ro
       - alloy:/var/lib/alloy/data
     mem_limit: 256m
     logging: *logging

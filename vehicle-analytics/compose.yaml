@@ -1,0 +1,178 @@
+# Vehicle analytics: its database, the server (stream, owner page, API), the worker (trips, daily
+# files, result files, cleanup), and the measurement of the database. ../compose.yaml includes this
+# file: run docker compose in the folder above. Every port is reachable from this machine only.
+# The code is in ../../vehicle-analytics; VEHICLE_APP_DIR names another folder.
+#
+# The data is invented, so DEMO_SIGN_IN is on: anyone on this machine may choose an owner. Never
+# deploy this file with real vehicle data.
+x-vehicle-logging: &vehicle-logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-vehicle-hardening: &vehicle-hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
+x-vehicle-settings: &vehicle-settings
+  DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
+  SERVER_DATABASE_URL: postgres://vehicle_server:local-server@vehicle-postgres:5432/vehicle_analytics
+  WORKER_DATABASE_URL: postgres://vehicle_worker:local-worker@vehicle-postgres:5432/vehicle_analytics
+  # At least 24 characters. For this machine only; elsewhere it comes from a secret store.
+  INGEST_TOKEN: ${VEHICLE_INGEST_TOKEN:-local-deployment-token-000000}
+  DEMO_SIGN_IN: "yes"
+  TIME_ZONE: Asia/Jakarta
+  USER_ID_COLUMN: customer_id
+  # The design uses 7 and 14. The demo sends a whole month at once, so it needs more.
+  MAX_AGE_DAYS: "31"
+  KEEP_READINGS_DAYS: "38"
+  LOG_LEVEL: ${VEHICLE_LOG_LEVEL:-info}
+  # The owner page starts simulated drives through the server (demo only, needs DEMO_SIGN_IN).
+  SIMULATOR_URL: http://vehicle-simulator:8104
+  SIMULATOR_TOKEN: ${VEHICLE_SIMULATOR_TOKEN:-local-simulator-token-0000000}
+
+services:
+  vehicle-postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: local-admin
+      POSTGRES_DB: vehicle_analytics
+    # The same settings as the measured development database (../../vehicle-analytics/compose.yaml).
+    command: postgres -c shared_buffers=128MB -c max_wal_size=2GB -c max_connections=100 -c jit=off
+    ports: ["127.0.0.1:55436:5432"]
+    volumes:
+      - vehicle-database:/var/lib/postgresql
+      - ./db/local-accounts.sql:/docker-entrypoint-initdb.d/local-accounts.sql:ro
+    # 492 MB was the peak in the load test of 10,000 vehicles.
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d vehicle_analytics"]
+      interval: 2s
+      retries: 30
+    logging: *vehicle-logging
+
+  # Creates or updates the schema and the rights of the two accounts, and loads the invented models,
+  # vehicles and dealers. Safe to repeat; runs before every deployment.
+  vehicle-init:
+    profiles: [app]
+    image: ${VEHICLE_IMAGE:-vehicle-analytics:local}
+    build: &vehicle-build
+      context: ${VEHICLE_APP_DIR:-../../vehicle-analytics}
+      # Seen from the context.
+      dockerfile: ../deployments-experiments/vehicle-analytics/docker/Dockerfile
+      args: { GIT_REVISION: "${GIT_REVISION:-unknown}" }
+    entrypoint: ["sh", "-ec", "vehicle-analytics init && vehicle-analytics load /app/catalog/demo.toml"]
+    environment:
+      ADMIN_DATABASE_URL: postgres://postgres:local-admin@vehicle-postgres:5432/vehicle_analytics
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
+    <<: *vehicle-hardening
+    logging: *vehicle-logging
+    depends_on:
+      vehicle-postgres: { condition: service_healthy }
+
+  vehicle-server:
+    profiles: [app]
+    image: ${VEHICLE_IMAGE:-vehicle-analytics:local}
+    build: *vehicle-build
+    command: server
+    restart: unless-stopped
+    environment: *vehicle-settings
+    ports:
+      - "127.0.0.1:8100:8100"
+      - "127.0.0.1:8101:8101"
+      - "127.0.0.1:8102:8102"
+    volumes:
+      - vehicle-data:/app/data
+    <<: *vehicle-hardening
+    # The server used 37 MB at design load.
+    mem_limit: 256m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8102/health/ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 6
+    logging: *vehicle-logging
+    depends_on:
+      vehicle-postgres: { condition: service_healthy }
+      vehicle-init: { condition: service_completed_successfully }
+
+  vehicle-worker:
+    profiles: [app]
+    image: ${VEHICLE_IMAGE:-vehicle-analytics:local}
+    build: *vehicle-build
+    command: worker
+    restart: unless-stopped
+    environment: *vehicle-settings
+    ports:
+      - "127.0.0.1:8103:8103"
+    # Daily files arrive in incoming/ and results leave from outgoing/, on the same volume.
+    volumes:
+      - vehicle-data:/app/data
+    <<: *vehicle-hardening
+    mem_limit: 512m
+    # Every job may stop at any point; unfinished work is done again after the next start.
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8103/health/ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 6
+    logging: *vehicle-logging
+    depends_on:
+      vehicle-postgres: { condition: service_healthy }
+      vehicle-init: { condition: service_completed_successfully }
+
+  # Simulated cars for the demonstration. The owner page starts and stops them through the server; they
+  # send their rows to the normal input with the input token. Port 8104 gives Prometheus its counters;
+  # starting a drive needs SIMULATOR_TOKEN.
+  vehicle-simulator:
+    profiles: [app]
+    image: vehicle-simulator:local
+    build:
+      context: ${VEHICLE_APP_DIR:-../../vehicle-analytics}
+      dockerfile: ../deployments-experiments/vehicle-analytics/docker/Dockerfile.simulator
+      args: { GIT_REVISION: "${GIT_REVISION:-unknown}" }
+    restart: unless-stopped
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
+      INPUT_URL: http://vehicle-server:8101
+      INGEST_TOKEN: ${VEHICLE_INGEST_TOKEN:-local-deployment-token-000000}
+      SIMULATOR_TOKEN: ${VEHICLE_SIMULATOR_TOKEN:-local-simulator-token-0000000}
+      LOG_LEVEL: ${VEHICLE_LOG_LEVEL:-info}
+      LOG_FILE: /app/data/logs/simulator.jsonl
+    ports:
+      - "127.0.0.1:8104:8104"
+    volumes:
+      - vehicle-data:/app/data
+    <<: *vehicle-hardening
+    mem_limit: 128m
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8104/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    logging: *vehicle-logging
+
+  vehicle-postgres-exporter:
+    profiles: [monitoring]
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgres://monitoring:local-monitoring@vehicle-postgres:5432/vehicle_analytics?sslmode=disable
+    mem_limit: 64m
+    logging: *vehicle-logging
+    depends_on:
+      vehicle-postgres: { condition: service_healthy }
+
+volumes:
+  # Trips, totals, status, ownership. scripts/backup.sh saves it.
+  vehicle-database:
+  # Incoming and outgoing files, day files of finished days, and the log files that Alloy reads.
+  vehicle-data:

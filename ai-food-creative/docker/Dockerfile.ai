@@ -1,0 +1,26 @@
+# The Python image: the AI service that turns a message or a line into one checked answer.
+# Build it with scripts/deploy.sh; the context is the code folder (APP_DIR, ../../ai-food-creative).
+FROM python:3.13-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --home-dir /app app \
+ && install -d -o app -g app /app/logs
+WORKDIR /app/ai
+ENV UV_PROJECT_ENVIRONMENT=/app/venv UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+COPY ai/pyproject.toml ai/uv.lock ai/.python-version ./
+RUN uv sync --locked --no-dev --no-install-project
+COPY ai/*.py ./
+COPY ai/prompts/ prompts/
+COPY contracts/ai/ /app/contracts/ai/
+COPY --chmod=755 --from=deploy with-log-file.sh /usr/local/bin/with-log-file
+ENV CONTRACTS_DIR=/app/contracts/ai PATH=/app/venv/bin:$PATH LOG_LEVEL=INFO
+ARG GIT_REVISION=unknown
+ENV GIT_REVISION=$GIT_REVISION
+LABEL org.opencontainers.image.revision=$GIT_REVISION org.opencontainers.image.title=ai-food-creative-ai
+USER app
+EXPOSE 8092
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=6 CMD curl -fsS http://127.0.0.1:8092/health
+ENTRYPOINT ["with-log-file"]
+CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "8092", "--no-access-log"]

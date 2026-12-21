@@ -1,0 +1,20 @@
+// The log files of AI food creative. ../../monitoring/alloy/config.alloy labels and stores the lines.
+// Names differ from other projects' files: all of them share one Alloy configuration.
+local.file_match "food_files" {
+	path_targets = [
+		{"__path__" = "/logs/ai-food-creative/logs/service.log", "service_name" = "ai-food-creative", "source" = "service"},
+		{"__path__" = "/logs/ai-food-creative/logs/ai.log", "service_name" = "ai-food-creative", "source" = "ai"},
+		{"__path__" = "/logs/ai-food-creative/logs/pipeline.log", "service_name" = "ai-food-creative", "source" = "pipeline"},
+		{"__path__" = "/logs/ai-food-creative/deployments.jsonl", "service_name" = "ai-food-creative", "source" = "deployments"},
+		// The local models, started on the Mac by ../ai-food-creative/scripts/models.sh. Their lines carry time since
+		// start, not the clock, so Loki stamps them when read; Alloy reads within seconds.
+		{"__path__" = "/logs/ai-food-creative-models/chat-model.log", "service_name" = "ai-food-creative", "source" = "model", "model" = "chat"},
+		{"__path__" = "/logs/ai-food-creative-models/search-model.log", "service_name" = "ai-food-creative", "source" = "model", "model" = "search"},
+		{"__path__" = "/logs/ai-food-creative-models/ingredient-model.log", "service_name" = "ai-food-creative", "source" = "model", "model" = "ingredients"},
+	]
+}
+
+loki.source.file "food_files" {
+	targets    = local.file_match.food_files.targets
+	forward_to = [loki.process.files.receiver]
+}

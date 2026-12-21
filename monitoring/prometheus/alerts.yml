@@ -12,7 +12,7 @@ groups:
         annotations:
           summary: "Only {{ $value | humanizePercentage }} of the disk is free"
           action: Extend the storage
-          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/docs/OPERATIONS.md#alerts
       - alert: ClockWrong
         expr: abs(node_timex_offset_seconds) > 0.25
         for: 5m
@@ -20,7 +20,7 @@ groups:
         annotations:
           summary: "The clock is off by {{ $value | humanizeDuration }}"
           action: Fix time synchronisation
-          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/docs/OPERATIONS.md#alerts
       - alert: MeasurementMissing
         expr: up == 0
         for: 5m
@@ -28,7 +28,16 @@ groups:
         annotations:
           summary: "{{ $labels.job }} is not being measured, so its alerts cannot fire"
           action: Check that its container and port answer
-          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/docs/OPERATIONS.md#alerts
+      # The measurement answers, but one part of it fails, so `up` stays 1 and its panels go empty.
+      - alert: MeasurementIncomplete
+        expr: host_measurement_works == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The part \"{{ $labels.part }}\" of this machine is not being measured"
+          action: Read the cause in data/host-metrics.log
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/docs/OPERATIONS.md#alerts
       - alert: AlertsNotSent
         expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
         for: 2m
@@ -36,7 +45,7 @@ groups:
         annotations:
           summary: "Alerts could not be sent by {{ $labels.integration }}"
           action: Check the address in monitoring/alertmanager/webhook_url. Until then, watch the dashboard
-          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/docs/OPERATIONS.md#alerts
       - alert: LogsNotStored
         expr: increase(loki_write_dropped_entries_total[10m]) > 0 or increase(log_lines_dropped_total[10m]) > 0
         for: 2m
@@ -44,4 +53,4 @@ groups:
         annotations:
           summary: Log lines are being lost
           action: Check the space on the disk and the containers loki and alloy
-          runbook: deployments-experiments/docs/OPERATIONS.md#alerts
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/docs/OPERATIONS.md#alerts

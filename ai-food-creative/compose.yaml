@@ -1,0 +1,138 @@
+# AI food creative: the meal planning service, its AI service, its database and the catalog pipeline.
+# ../compose.yaml includes this file: run docker compose in the folder above. Every port is reachable
+# from this machine only. The code is in ../../ai-food-creative; APP_DIR names another folder.
+#
+# The local models (llama.cpp) run directly on the Mac, for its GPU: ../../ai-food-creative/scripts/models.sh.
+# The AI addresses must be explicit private IPs (the code refuses names), so scripts/deploy.sh finds the
+# address of the Mac as containers see it and passes it as MODEL_HOST_IP.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
+services:
+  food-postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-admin
+      POSTGRES_DB: mealplan
+    command: postgres -c shared_buffers=32MB -c max_connections=60 -c jit=off
+    ports: ["127.0.0.1:55441:5432"]
+    volumes:
+      - food-database:/var/lib/postgresql
+      - ./db/local-accounts.sql:/docker-entrypoint-initdb.d/local-accounts.sql:ro
+    networks: [food]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d mealplan"]
+      interval: 2s
+      retries: 30
+    logging: *logging
+
+  # Creates or updates the schema, then reads the recipe export and publishes a checked catalog version.
+  # Runs before every deployment; the running version keeps serving until the new one is live.
+  food-pipeline:
+    profiles: [app]
+    image: ${FOOD_SERVICE_IMAGE:-ai-food-creative-service:local}
+    build: &service-build
+      context: ${APP_DIR:-../../ai-food-creative}
+      dockerfile: ../deployments-experiments/ai-food-creative/docker/Dockerfile.service
+      additional_contexts: { deploy: ./docker }
+      args: { GIT_REVISION: "${GIT_REVISION:-unknown}" }
+    entrypoint: ["sh", "-c", "pipeline init && exec with-log-file pipeline run"]
+    environment:
+      ADMIN_DATABASE_URL: postgres://postgres:local-admin@food-postgres:5432/mealplan
+      PIPELINE_DATABASE_URL: postgres://mealplan_pipeline:local-pipeline@food-postgres:5432/mealplan
+      SOURCE_DIR: /source
+      # Ingredient reading goes through the AI service, which asks the 4B model.
+      AI_SERVICE_URL: http://172.31.89.10:8092
+      AI_GATEWAY_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8093/v1
+      AI_EMBEDDINGS_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8095/v1
+      # Empty: reading every unknown line takes up to 20 minutes on a new database, too long for a
+      # deployment. scripts/deploy.sh suggest runs it on its own.
+      INGREDIENT_GATEWAY_URL: ""
+      LOG_FILE: /app/logs/pipeline.log
+    volumes:
+      - ${APP_DIR:-../../ai-food-creative}/synthetic/data/source:/source:ro
+      - food-raw:/app/data
+      - ./data/logs:/app/logs
+    <<: *hardening
+    networks: [food]
+    mem_limit: 256m
+    logging: *logging
+    depends_on:
+      food-postgres: { condition: service_healthy }
+
+  food-ai:
+    profiles: [app]
+    image: ${FOOD_AI_IMAGE:-ai-food-creative-ai:local}
+    build:
+      context: ${APP_DIR:-../../ai-food-creative}
+      dockerfile: ../deployments-experiments/ai-food-creative/docker/Dockerfile.ai
+      additional_contexts: { deploy: ./docker }
+      args: { GIT_REVISION: "${GIT_REVISION:-unknown}" }
+    restart: unless-stopped
+    environment:
+      AI_GATEWAY_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8093/v1
+      INGREDIENT_GATEWAY_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8096/v1
+      INGREDIENT_MODEL: qwen3.5-4b
+      CHAT_MODEL: ${CHAT_MODEL:-qwen3.5-2b}
+      AI_GATEWAY_KEY: local
+      LOG_FILE: /app/logs/ai.log
+    volumes:
+      - ./data/logs:/app/logs
+    <<: *hardening
+    networks:
+      # A fixed address: the service accepts only IP addresses for the AI.
+      food: { ipv4_address: 172.31.89.10 }
+    mem_limit: 384m
+    stop_grace_period: 10s
+    logging: *logging
+
+  food-service:
+    profiles: [app]
+    image: ${FOOD_SERVICE_IMAGE:-ai-food-creative-service:local}
+    build: *service-build
+    restart: unless-stopped
+    environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
+      SERVICE_DATABASE_URL: postgres://mealplan_service:local-service@food-postgres:5432/mealplan
+      AI_SERVICE_URL: http://172.31.89.10:8092
+      AI_GATEWAY_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8093/v1
+      AI_EMBEDDINGS_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8095/v1
+      INGREDIENT_GATEWAY_URL: http://${MODEL_HOST_IP:-127.0.0.1}:8096/v1
+      INGREDIENT_MODEL: qwen3.5-4b
+      AI_GATEWAY_KEY: local
+      WISH_MIN_SIMILARITY: "0.825"
+      LOG_FILE: /app/logs/service.log
+    ports:
+      - "127.0.0.1:8190:8090"   # planning pages and API
+      - "127.0.0.1:8191:8091"   # ingredient review and /metrics: private
+    volumes:
+      - ./data/logs:/app/logs
+    <<: *hardening
+    networks: [food]
+    mem_limit: 256m
+    stop_grace_period: 15s
+    logging: *logging
+    depends_on:
+      food-postgres: { condition: service_healthy }
+      food-ai: { condition: service_healthy }
+
+networks:
+  food:
+    ipam:
+      config: [{ subnet: 172.31.89.0/24 }]
+
+volumes:
+  # Plans, lists, review decisions and the catalog. scripts/backup.sh saves it.
+  food-database:
+  # The last five raw copies of the recipe export.
+  food-raw:

@@ -1,0 +1,8 @@
+*
+!ai
+!contracts
+ai/.venv
+ai/**/__pycache__
+ai/tests
+ai/evaluation
+**/.env

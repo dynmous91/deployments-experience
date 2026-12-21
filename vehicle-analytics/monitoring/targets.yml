@@ -1,0 +1,37 @@
+# What Prometheus measures of vehicle analytics.
+# The private ports, through the machine that runs Docker: this measures the deployed containers and a
+# copy started by ../vehicle-analytics/scripts/dev.sh alike. On a Linux server, use
+# vehicle-server:8102, vehicle-worker:8103 and vehicle-server:8100 instead.
+scrape_configs:
+  - job_name: vehicle-analytics
+    static_configs:
+      - targets: ["host.docker.internal:8102"]
+        labels: { instance: vehicle-server }
+      - targets: ["host.docker.internal:8103"]
+        labels: { instance: vehicle-worker }
+
+  # The simulated cars of the demonstration. Not part of the service: its own job, so no alert of the
+  # service counts it.
+  - job_name: vehicle-simulator
+    static_configs:
+      - targets: ["host.docker.internal:8104"]
+        labels: { instance: vehicle-simulator }
+
+  # The owner page and its API, opened from outside as a browser would.
+  - job_name: vehicle-owner-view
+    metrics_path: /probe
+    params:
+      module: [market_page]
+    static_configs:
+      - targets:
+          - http://host.docker.internal:8100/
+          - http://host.docker.internal:8100/v1/demo/owners
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__address__], regex: "https?://[^/]+(/.*)", target_label: instance }
+      - { target_label: __address__, replacement: "blackbox:9115" }
+
+  - job_name: vehicle-database
+    static_configs:
+      - targets: ["vehicle-postgres-exporter:9187"]
+        labels: { instance: vehicle-analytics }

@@ -1,0 +1,182 @@
+# The conditions of ../../../ai-food-creative/docs/DESIGN.md (observability, quality targets, pipeline
+# monitoring). ../docs/OPERATIONS.md#alerts says what to do. Targets are proposed, not agreed with the client.
+groups:
+  # Service level indicators. Availability 99.5% over 30 days is proposed: 0.5% is the error budget.
+  - name: food-objectives
+    rules:
+      - record: food:available
+        expr: min(probe_success{job="food-customer-view"})
+      - record: food:http_error_ratio:rate5m
+        expr: sum(rate(mealplan_http_requests_total{status="5xx"}[5m])) / sum(rate(mealplan_http_requests_total[5m]))
+      - record: food:http_p95_seconds:rate5m
+        expr: histogram_quantile(0.95, sum by (route, le) (rate(mealplan_http_request_duration_seconds_bucket[5m])))
+      - record: food:plans_by_basic_method:ratio10m
+        expr: sum(increase(mealplan_plans_total{chosen_by="Basic"}[10m])) / sum(increase(mealplan_plans_total[10m]))
+      - record: food:ai_calls_failed:ratio10m
+        expr: sum(increase(mealplan_ai_calls_total{result=~"failed|timeout"}[10m])) / sum(increase(mealplan_ai_calls_total[10m]))
+
+  - name: food-users
+    labels: { owner: unassigned, service: ai-food-creative }
+    rules:
+      - alert: FoodServiceUnreachable
+        expr: min(probe_success{job="food-customer-view"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Users cannot open the meal planning page, or no catalog is live
+          action: Read "docker compose --profile app logs food-service"; restart it, or roll back with "sh ai-food-creative/scripts/deploy.sh rollback"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodAvailabilityBudgetBurning
+        expr: >-
+          (1 - avg_over_time(food:available[1h]) > 14.4 * 0.005
+          and 1 - avg_over_time(food:available[5m]) > 14.4 * 0.005)
+          or
+          (1 - avg_over_time(food:available[6h]) > 6 * 0.005
+          and 1 - avg_over_time(food:available[30m]) > 6 * 0.005)
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Users could not open the service for {{ $value | humanizePercentage }} of the recent past; 0.5% is the proposed limit"
+          action: Compare the interruptions with the service starts and deployments on the dashboard
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodServiceErrors
+        expr: food:http_error_ratio:rate5m > 0.02
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of requests fail; the limit is 2%"
+          action: Check the database panel, then the last deployment
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodSlowMatchCounts
+        expr: food:http_p95_seconds:rate5m{route="/v1/plans/matches"} > 0.5
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "95% of match counts take up to {{ $value | humanizeDuration }}; the target is 0.5 s"
+          action: Check database load and the service's memory
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodSlowPlans
+        expr: food:http_p95_seconds:rate5m{route="/v1/plans"} > 10
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "95% of new plans take up to {{ $value | humanizeDuration }}; the target is 10 s"
+          action: Check the chat model's queue and the Mac's memory pressure
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodSlowChat
+        expr: food:http_p95_seconds:rate5m{route="/v1/conversations/{id}/messages"} > 8
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "95% of chat answers take up to {{ $value | humanizeDuration }}; the target is 8 s"
+          action: Check the chat model's speed and queue; other heavy programs on the Mac slow it
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodServiceRestartsOften
+        expr: changes(mealplan_start_time_seconds[15m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "The service started {{ $value }} times in 15 minutes"
+          action: Read the last lines before each start, or roll back
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodServiceMemoryHigh
+        expr: process_resident_memory_bytes{job="ai-food-creative"} > 200 * 1024 * 1024
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The service uses {{ $value | humanize1024 }}B; the container is stopped at 256 MiB"
+          action: Restart it and report a leak if it grows again
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodDatabaseDown
+        expr: mealplan_database_up == 0 or up{job="ai-food-creative"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The service cannot reach its database, or cannot be measured
+          action: Check "docker compose ps food-postgres food-service"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+
+  - name: food-local-ai
+    labels: { owner: unassigned, service: ai-food-creative }
+    rules:
+      - alert: FoodLocalAiFailing
+        expr: food:plans_by_basic_method:ratio10m > 0.10 and sum(increase(mealplan_plans_total[10m])) >= 3
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of plans use the basic method; the limit is 10%"
+          action: Check the Mac's memory, the chat model, then the AI service
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodAiCallsFailing
+        expr: food:ai_calls_failed:ratio10m > 0.20 and sum(increase(mealplan_ai_calls_total[10m])) >= 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of AI calls fail or time out"
+          action: Look at the AI call results by task on the dashboard; restart scripts/models.sh if a model hangs
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodModelDown
+        expr: probe_success{job="food-models-health", model=~"chat|search"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "The {{ $labels.model }} model does not answer; plans and search fall back to rules"
+          action: Start the models with "scripts/models.sh" in ai-food-creative
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodAiBusyHigh
+        expr: sum(mealplan_ai_busy_seconds_today) > 4 * 3600
+        labels: { severity: info }
+        annotations:
+          summary: "The local models worked {{ $value | humanizeDuration }} today; 4 hours is the starting budget"
+          action: Compare with the number of plans; check the cache hit rate
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+
+  - name: food-catalog
+    labels: { owner: unassigned, service: ai-food-creative }
+    rules:
+      - alert: FoodCatalogStale
+        expr: time() - mealplan_pipeline_last_success_timestamp_seconds > 26 * 3600
+        labels: { severity: warning }
+        annotations:
+          summary: "No successful pipeline run for {{ $value | humanizeDuration }}"
+          action: Check the schedule and the source export, then run "sh ai-food-creative/scripts/deploy.sh"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodPipelineFailed
+        expr: mealplan_pipeline_last_run_timestamp_seconds{result=~"failed|stopped"}
+        labels: { severity: warning }
+        annotations:
+          summary: "The last {{ $labels.kind }} run of the pipeline {{ $labels.result }}"
+          action: Read data/logs/pipeline.log for the failed step and rule; users keep the current version
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodVectorsMissing
+        expr: sum(mealplan_catalog_recipes_without_vector) / sum(mealplan_catalog_recipes{state="all"}) > 0.01
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of live recipes cannot be ranked by meaning"
+          action: Check the search model, then run the pipeline again
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodReviewWaiting
+        expr: time() - mealplan_review_oldest_waiting_timestamp_seconds > 7 * 86400
+        labels: { severity: info }
+        annotations:
+          summary: Ingredient wordings have waited for a reviewer for more than 7 days
+          action: Ask the catalog reviewer to open http://127.0.0.1:8191
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+
+  - name: food-recovery
+    labels: { owner: unassigned, service: ai-food-creative }
+    rules:
+      - alert: FoodBackupOverdue
+        expr: time() - (max(food_backup_last_success_timestamp_seconds) or vector(0)) > 26 * 3600
+        labels: { severity: warning }
+        annotations:
+          summary: No backup of the meal planning database in the last 26 hours
+          action: Run "sh ai-food-creative/scripts/backup.sh"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts
+      - alert: FoodRestoreTestOverdue
+        expr: time() - (max(food_restore_test_last_success_timestamp_seconds) or vector(0)) > 92 * 86400
+        labels: { severity: info }
+        annotations:
+          summary: The backup has not been restored and compared in the last three months
+          action: Run "sh ai-food-creative/scripts/backup.sh test"
+          runbook_url: https://github.com/dynmous91/deployments-experience/blob/main/ai-food-creative/docs/OPERATIONS.md#alerts

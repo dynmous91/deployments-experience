@@ -1,0 +1,129 @@
+# Proves that each alert fires when it should and stays quiet before that. Run with: sh scripts/check.sh
+# Test time starts at 1970-01-01 00:00 UTC, which is 07:00 in Jakarta: daytime.
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: a healthy service raises nothing
+    interval: 1m
+    input_series:
+      - { series: 'probe_success{job="vehicle-owner-view",instance="/"}', values: "1x200" }
+      - { series: 'up{job="vehicle-analytics",instance="vehicle-server"}', values: "1x200" }
+      - { series: 'up{job="vehicle-analytics",instance="vehicle-worker"}', values: "1x200" }
+      - { series: 'up{job="host"}', values: "1x200" }
+      - { series: 'vehicle_database_up{instance="vehicle-server"}', values: "1x200" }
+      - { series: 'pg_up{job="vehicle-database"}', values: "1x200" }
+      - { series: 'vehicle_start_time_seconds{role="server"}', values: "0x200" }
+      - { series: 'vehicle_http_requests_total{status="2xx"}', values: "0+60x200" }
+      - { series: 'vehicle_http_requests_total{status="5xx"}', values: "0x200" }
+      - { series: 'vehicle_http_request_duration_seconds_bucket{surface="owners",route="/v1/vehicles",le="0.1"}', values: "0+60x200" }
+      - { series: 'vehicle_http_request_duration_seconds_bucket{surface="owners",route="/v1/vehicles",le="+Inf"}', values: "0+60x200" }
+      - { series: 'log_batch_seconds_bucket{le="0.1"}', values: "0+60x200" }
+      - { series: 'log_batch_seconds_bucket{le="+Inf"}', values: "0+60x200" }
+      - { series: 'trip_publication_delay_seconds_bucket{le="120"}', values: "0+10x200" }
+      - { series: 'trip_publication_delay_seconds_count', values: "0+10x200" }
+      - { series: 'log_rows_total{source="stream"}', values: "0+1000x200" }
+      - { series: 'log_rows_refused_total{source="stream",code="TOO_OLD"}', values: "0+1x200" }
+      - { series: 'log_rows_only_in_file_total', values: "0+1x200" }
+      - { series: 'log_last_saved_timestamp_seconds{source="stream"}', values: "0+60x200" }
+      - { series: 'log_format_changes_total', values: "0x200" }
+      - { series: 'daily_files_newest_complete_day', values: "0x200" }
+      - { series: 'daily_files_not_complete', values: "0x200" }
+      - { series: 'health_conditions_total{kind="tire_pressure"}', values: "0+1x200" }
+      - { series: 'work_oldest_seconds', values: "2x200" }
+      - { series: 'work_set_aside', values: "0x200" }
+      - { series: 'worker_failures_total{exported_job="results"}', values: "0x200" }
+      - { series: 'worker_job_last_success_timestamp_seconds{exported_job="results"}', values: "0+60x200" }
+      - { series: 'trips_differ_from_odometer_total', values: "0x200" }
+      - { series: 'result_files_newest_day', values: "0x200" }
+      - { series: 'day_files_newest_day', values: "0x200" }
+      - { series: 'day_files_bytes', values: "8100x200" }
+      - { series: 'day_files_rows', values: "1000x200" }
+      - { series: 'vehicle_backup_last_success_timestamp_seconds{service="vehicle-analytics"}', values: "0x200" }
+      - { series: 'vehicle_restore_test_last_success_timestamp_seconds{service="vehicle-analytics"}', values: "0x200" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertstate="firing"}) or vector(0)', eval_time: 150m, exp_samples: [{ labels: "{}", value: 0 }] }
+
+  - name: everything fails, and each alert fires
+    interval: 1m
+    input_series:
+      - { series: 'probe_success{job="vehicle-owner-view",instance="/"}', values: "0x200" }
+      - { series: 'up{job="vehicle-analytics",instance="vehicle-server"}', values: "0x200" }
+      - { series: 'up{job="vehicle-analytics",instance="vehicle-worker"}', values: "1x200" }
+      - { series: 'up{job="host"}', values: "1x200" }
+      - { series: 'vehicle_database_up{instance="vehicle-worker"}', values: "0x200" }
+      - { series: 'vehicle_start_time_seconds{role="worker"}', values: "0+60x200" }
+      - { series: 'vehicle_http_requests_total{status="2xx"}', values: "0+10x200" }
+      - { series: 'vehicle_http_requests_total{status="5xx"}', values: "0+10x200" }
+      - { series: 'vehicle_http_request_duration_seconds_bucket{surface="owners",route="/v1/vehicles",le="0.3"}', values: "0x200" }
+      - { series: 'vehicle_http_request_duration_seconds_bucket{surface="owners",route="/v1/vehicles",le="1"}', values: "0+60x200" }
+      - { series: 'vehicle_http_request_duration_seconds_bucket{surface="owners",route="/v1/vehicles",le="+Inf"}', values: "0+60x200" }
+      - { series: 'log_batch_seconds_bucket{le="0.5"}', values: "0x200" }
+      - { series: 'log_batch_seconds_bucket{le="1"}', values: "0+60x200" }
+      - { series: 'log_batch_seconds_bucket{le="+Inf"}', values: "0+60x200" }
+      - { series: 'trip_publication_delay_seconds_bucket{le="120"}', values: "0+1x200" }
+      - { series: 'trip_publication_delay_seconds_count', values: "0+10x200" }
+      - { series: 'log_rows_total{source="stream"}', values: "0+1000x200" }
+      - { series: 'log_rows_refused_total{source="stream",code="MISSING_VIN"}', values: "0+100x200" }
+      - { series: 'log_last_saved_timestamp_seconds{source="stream"}', values: "0x200" }
+      - { series: 'log_format_changes_total', values: "0+1x200" }
+      - { series: 'daily_files_not_complete', values: "2x200" }
+      - { series: 'work_oldest_seconds', values: "900x200" }
+      - { series: 'work_set_aside', values: "1x200" }
+      - { series: 'worker_failures_total{exported_job="results"}', values: "0+1x200" }
+      - { series: 'worker_job_last_success_timestamp_seconds{exported_job="daily_files"}', values: "0x200" }
+      - { series: 'trips_differ_from_odometer_total', values: "0+1x200" }
+      - { series: 'day_files_bytes', values: "20000x200" }
+      - { series: 'day_files_rows', values: "1000x200" }
+      - { series: 'deployment_last_failure_timestamp_seconds{service="vehicle-analytics"}', values: "8000x200" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="VehicleOwnerPageDown",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleProgramDown",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleDatabaseDown",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleRestartsOften",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleRequestsFailing",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleInputSlow",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehiclePagesSlow",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleNoData",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleManyRefusals",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleFormatChanged",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleDailyFileIncomplete",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleWorkDelayed",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleTripsLate",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleSetAside",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleJobFailing",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleJobStalled",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleOdometerDifference",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleFilesGrowing",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleBackupOverdue",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleRestoreTestOverdue",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleDeploymentFailed",alertstate="firing"})', eval_time: 150m, exp_samples: [{ labels: "{}", value: 1 }] }
+
+  - name: daily outputs missing for days, and a jump in warnings
+    interval: 1h
+    input_series:
+      - { series: 'log_rows_total{source="stream"}', values: "0+1000x240" }
+      - { series: 'log_rows_only_in_file_total', values: "0+50x240" }
+      - { series: 'health_conditions_total{kind="tire_pressure"}', values: "0+1x216 216+50x24" }
+      # Midnight of 3 January (local day, stored as if UTC); now is 11 January.
+      - { series: 'daily_files_newest_complete_day', values: "172800x240" }
+      - { series: 'result_files_newest_day', values: "172800x240" }
+      - { series: 'day_files_newest_day', values: "172800x240" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="VehicleStreamLosesRows",alertstate="firing"})', eval_time: 240h, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleConditionsJump",alertstate="firing"})', eval_time: 240h, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleDailyFileMissing",alertstate="firing"})', eval_time: 240h, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleResultFilesMissing",alertstate="firing"})', eval_time: 240h, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleDayNotMoved",alertstate="firing"})', eval_time: 240h, exp_samples: [{ labels: "{}", value: 1 }] }
+      # Before the jump, a steady number of warnings is no reason for alarm.
+      - { expr: 'count(ALERTS{alertname="VehicleConditionsJump",alertstate="firing"}) or vector(0)', eval_time: 210h, exp_samples: [{ labels: "{}", value: 0 }] }
+
+  - name: no data at night is no alarm
+    interval: 1m
+    input_series:
+      - { series: 'up{job="vehicle-analytics",instance="vehicle-server"}', values: "1x1200" }
+      - { series: 'log_last_saved_timestamp_seconds{source="stream"}', values: "0x1200" }
+    promql_expr_test:
+      # 16:30 UTC is 23:30 in Jakarta.
+      - { expr: 'count(ALERTS{alertname="VehicleNoData",alertstate="firing"}) or vector(0)', eval_time: 990m, exp_samples: [{ labels: "{}", value: 0 }] }
+      - { expr: 'count(ALERTS{alertname="VehicleNoData",alertstate="firing"})', eval_time: 600m, exp_samples: [{ labels: "{}", value: 1 }] }

@@ -4,7 +4,7 @@ containers, the operating system, all deployed software, and the space that is i
 
 It runs on the machine itself, because a container on a Mac only sees Docker's virtual machine.
 scripts/monitoring.sh starts and stops it. Programs are reported by name and number only; their
-command lines can contain passwords. Needs psutil.
+command lines can contain passwords. Needs requirements.txt.
 """
 
 import json

@@ -2,6 +2,28 @@
 
 For operators and support (FR-09). Run every command in `deployments-experiments`. Dashboards, sending alerts, and the machine itself are in the [general operations](../../docs/OPERATIONS.md).
 
+- **Something is wrong:** [Where to look](#where-to-look) · [Alerts](#alerts) · [Reading the log](#reading-the-log) · [Searches](#searches) · [Events](#events)
+- **Data:** [Backup and restore](#backup-and-restore) · [Restoring after a loss](#restoring-after-a-loss)
+- **Versions:** [Releasing](#releasing)
+- **Background:** [Responsibility and targets](#responsibility-and-targets) · [What is observed](#what-is-observed)
+
+## Responsibility and targets
+
+The targets are proposed in the [design](../../../market-data/docs/DESIGN.md#backup-recovery-and-operational-ownership), not agreed.
+
+| | Target | Today |
+| --- | --- | --- |
+| Service owner, history owner, on call | Named before launch | Nobody |
+| Availability for customers, over 30 days | 99.5% | Measured on one development machine only |
+| Delivery of prices, 95% | Within 1 s | Measured; `PricesDeliveredLate` reports more |
+| History lost at most | 5 minutes | Everything since the last `backup.sh`, less what the exchanges still have |
+| Time to restore the history | 4 hours | A small copy restores in seconds. Not tried with a year of prices |
+| Restore test | Every 3 months | By hand; `RestoreTestOverdue` reminds you |
+
+If the service stops, customers see no prices. If only the database stops, live prices continue, and records wait on disk for about seven days.
+
+## Where to look
+
 | Question | Look at |
 | --- | --- |
 | Is everything all right, and since when not? | The [dashboard](http://127.0.0.1:3001/d/market-data), started with `sh scripts/monitoring.sh` |
@@ -118,6 +140,8 @@ Every alert carries `owner: unassigned`. When someone is named, change it in `ma
 | `BackupOverdue` | No backup for 26 h, or never | Run `sh market-data/scripts/backup.sh` and read its error |
 | `RestoreTestOverdue` | No proven restore for 92 days, or never | Run `sh market-data/scripts/backup.sh restore-test` |
 
+If `ServiceUnreachable` fires but prices still arrive, open <http://127.0.0.1:8080>. "Not found" with `dev.sh` means that the built page is gone; run `sh market-data/scripts/dev.sh` again, which builds it.
+
 To restart the service, use `docker compose --profile app restart service` for a container, or run `sh market-data/scripts/dev.sh` again. `docker compose start service` fails with "missing dependency migrate".
 
 ## Backup and restore
@@ -206,6 +230,8 @@ Each attempt that reaches this script is one line in `market-data/data/deploymen
 ```bash
 jq -r '[.time, .id, .environment, .action, .outcome, .fromRevision, .toRevision, .ciRun] | @tsv' market-data/data/deployments.jsonl
 ```
+
+A rollback checks the page, the prices and the database connection too. If they do not work it reports an error and leaves the earlier version running, because there is none older to return to.
 
 Rollback does not undo schema changes, so a migration may only add. Remove old columns in a later release.
 

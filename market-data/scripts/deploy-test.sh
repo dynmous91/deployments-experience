@@ -4,10 +4,7 @@
 #
 #   sh market-data/scripts/deploy-test.sh market-data:ci
 set -eu
-cd "$(dirname "$0")/.."
-# The service that is deployed, and the description of everything that runs.
-APP_DIR=$(cd "${APP_DIR:-../../market-data}" && pwd)
-export APP_DIR COMPOSE_FILE="${COMPOSE_FILE:-$PWD/../compose.yaml}"
+. "$(dirname "$0")/common.sh"
 good=$1
 next=market-data:test-next
 broken=market-data:test-broken

@@ -13,8 +13,12 @@ alerting:
 rule_files:
   - alerts.yml
   - /etc/projects/market-data/alerts.yml
+  - /etc/projects/ai-food-creative/alerts.yml
+  - /etc/projects/vehicle-analytics/alerts.yml
 scrape_config_files:
   - /etc/projects/market-data/targets.yml
+  - /etc/projects/ai-food-creative/targets.yml
+  - /etc/projects/vehicle-analytics/targets.yml
 
 scrape_configs:
   - job_name: host

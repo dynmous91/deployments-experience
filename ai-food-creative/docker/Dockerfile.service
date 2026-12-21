@@ -1,0 +1,41 @@
+# The Rust image: the service, the pipeline, the built pages and the catalog rules.
+# Build it with scripts/deploy.sh; the context is the code folder (APP_DIR, ../../ai-food-creative).
+FROM node:22-bookworm-slim AS pages
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+FROM rust:1.89-slim-bookworm AS build
+WORKDIR /src
+# schema.sql, roles.sql and the source contracts are compiled into the programs.
+COPY database/ database/
+COPY contracts/ contracts/
+COPY app/ app/
+RUN cargo build --release --locked --manifest-path app/Cargo.toml --bin service --bin pipeline
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --home-dir /app app \
+ && install -d -o app -g app /app/data /app/logs
+WORKDIR /app
+COPY --from=build /src/app/target/release/service /src/app/target/release/pipeline /usr/local/bin/
+COPY --from=pages /web/dist /app/web
+COPY catalog/ /app/catalog/
+COPY --chmod=755 --from=deploy with-log-file.sh /usr/local/bin/with-log-file
+# Containers listen on all their own addresses; compose.yaml publishes them on 127.0.0.1 only.
+ENV CATALOG_DIR=/app/catalog WEB_DIR=/app/web RAW_DIR=/app/data/raw \
+    PUBLIC_ADDR=0.0.0.0:8090 PRIVATE_ADDR=0.0.0.0:8091 ALLOW_OTHER_MACHINES=yes \
+    LOG_FORMAT=json RUST_LOG=info
+# Last, because it changes with every build. Reported by /metrics as mealplan_build_info.
+ARG GIT_REVISION=unknown
+ENV GIT_REVISION=$GIT_REVISION
+LABEL org.opencontainers.image.revision=$GIT_REVISION org.opencontainers.image.title=ai-food-creative-service
+USER app
+EXPOSE 8090 8091
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=6 CMD curl -fsS http://127.0.0.1:8090/health
+ENTRYPOINT ["with-log-file"]
+CMD ["service"]

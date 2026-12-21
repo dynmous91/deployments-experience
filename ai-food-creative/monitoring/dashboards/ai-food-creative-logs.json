@@ -1,0 +1,1020 @@
+{
+ "uid": "ai-food-creative-logs",
+ "title": "AI Food Creative \u00b7 Logs: service and ETL pipeline",
+ "description": "Every line of the service, the pipeline and the deployment record, with timestamped tables for requests, plans, grocery lists, chat and failures. Logs never hold what a user wrote.",
+ "tags": [
+  "ai-food-creative",
+  "logs"
+ ],
+ "schemaVersion": 41,
+ "version": 1,
+ "editable": false,
+ "timezone": "browser",
+ "refresh": "30s",
+ "time": {
+  "from": "now-3h",
+  "to": "now"
+ },
+ "graphTooltip": 1,
+ "links": [
+  {
+   "title": "AI food creative",
+   "type": "dashboards",
+   "tags": [
+    "ai-food-creative"
+   ],
+   "asDropdown": false,
+   "includeVars": false,
+   "keepTime": true,
+   "targetBlank": false,
+   "icon": "external link",
+   "tooltip": "",
+   "url": ""
+  },
+  {
+   "title": "All dashboards",
+   "type": "dashboards",
+   "tags": [],
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": true,
+   "targetBlank": false,
+   "icon": "external link",
+   "tooltip": "",
+   "url": ""
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "type": "custom",
+    "name": "source",
+    "label": "Part",
+    "query": "Service and pipeline : service|pipeline, Service : service, Pipeline : pipeline, Deployments : deployments",
+    "multi": false,
+    "includeAll": false,
+    "current": {
+     "text": "Service and pipeline",
+     "value": "service|pipeline"
+    },
+    "options": [
+     {
+      "selected": true,
+      "text": "Service and pipeline",
+      "value": "service|pipeline"
+     },
+     {
+      "selected": false,
+      "text": "Service",
+      "value": "service"
+     },
+     {
+      "selected": false,
+      "text": "Pipeline",
+      "value": "pipeline"
+     },
+     {
+      "selected": false,
+      "text": "Deployments",
+      "value": "deployments"
+     }
+    ],
+    "hide": 0
+   },
+   {
+    "type": "custom",
+    "name": "level",
+    "label": "Level",
+    "query": "All : .*, Warnings and errors : WARN|ERROR, Errors : ERROR",
+    "multi": false,
+    "includeAll": false,
+    "current": {
+     "text": "All",
+     "value": ".*"
+    },
+    "options": [
+     {
+      "selected": true,
+      "text": "All",
+      "value": ".*"
+     },
+     {
+      "selected": false,
+      "text": "Warnings and errors",
+      "value": "WARN|ERROR"
+     },
+     {
+      "selected": false,
+      "text": "Errors",
+      "value": "ERROR"
+     }
+    ],
+    "hide": 0
+   },
+   {
+    "type": "textbox",
+    "name": "search",
+    "label": "Search (text or request id)",
+    "query": "",
+    "current": {
+     "text": "",
+     "value": ""
+    },
+    "options": [
+     {
+      "selected": true,
+      "text": "",
+      "value": ""
+     }
+    ],
+    "hide": 0
+   }
+  ]
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Service started",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "enable": true,
+    "iconColor": "#5794f2",
+    "expr": "mealplan_start_time_seconds * 1000 * on (instance) group_left (revision) mealplan_build_info",
+    "useValueForTime": true,
+    "step": "30s",
+    "titleFormat": "Service started",
+    "textFormat": "Revision {{revision}}"
+   },
+   {
+    "name": "Deployments",
+    "datasource": {
+     "type": "loki",
+     "uid": "loki"
+    },
+    "enable": true,
+    "iconColor": "#b877d9",
+    "expr": "{service_name=\"ai-food-creative\", source=\"deployments\"} | json | line_format `{{.action}} {{.outcome}}: {{.toRevision}}`",
+    "titleFormat": "Deployment",
+    "instant": false
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "row",
+   "title": "Volume",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 2,
+   "type": "timeseries",
+   "title": "Lines per minute, by part",
+   "description": "Service, pipeline and deployment record",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (source) (count_over_time({service_name=\"ai-food-creative\", source=~\"service|pipeline|deployments\"} [1m]))",
+     "legendFormat": "{{source}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Warnings and errors per minute",
+   "description": "By part and level",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 1,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (source, level) (count_over_time({service_name=\"ai-food-creative\", source=~\"service|pipeline\"} | json | level=~\"WARN|ERROR\" [1m]))",
+     "legendFormat": "{{source}} {{level}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "None in this period",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Events per minute, by name",
+   "description": "plan.made, chat.answered, groceries.made, meals.saved, ai.call, pipeline.* ...",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 1,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (fields_event) (count_over_time({service_name=\"ai-food-creative\", source=~\"service|pipeline\"} | json | fields_event!=\"\" | fields_event!=\"http\" [1m]))",
+     "legendFormat": "{{fields_event}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "HTTP answers per minute, by status",
+   "description": "From the request log. 4xx are refused inputs, such as a plan for 99 days",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "sum by (fields_status) (count_over_time({service_name=\"ai-food-creative\", source=\"service\"} | json | fields_event=\"http\" [1m]))",
+     "legendFormat": "{{fields_status}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "lineWidth": 1,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Request time from the log, by route",
+   "description": "Average ms per route, computed from the log lines",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "avg by (fields_route) (avg_over_time({service_name=\"ai-food-creative\", source=\"service\"} | json | __error__=\"\" | fields_event=\"http\" | unwrap fields_ms [5m]))",
+     "legendFormat": "{{fields_route}}",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "row",
+   "title": "Events with timestamps",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 15,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 8,
+   "type": "table",
+   "title": "HTTP requests",
+   "description": "Route pattern, status and time of each request; the request id joins it to its other lines",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"service\"} | json | __error__=\"\" | fields_event=\"http\" | line_format \"{\\\"method\\\":\\\"{{.fields_method}}\\\",\\\"route\\\":\\\"{{.fields_route}}\\\",\\\"status\\\":\\\"{{.fields_status}}\\\",\\\"ms\\\":\\\"{{.fields_ms}}\\\",\\\"request\\\":\\\"{{.fields_request}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "table",
+   "title": "Plans made (meal planning)",
+   "description": "Days, meals needed, matching recipes, who chose, kept AI choices, corrections, wish met",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"service\"} | json | __error__=\"\" | fields_event=\"plan.made\" | line_format \"{\\\"days\\\":\\\"{{.fields_days}}\\\",\\\"meals\\\":\\\"{{.fields_meals}}\\\",\\\"matching\\\":\\\"{{.fields_matching}}\\\",\\\"chosen by\\\":\\\"{{.fields_chosen_by}}\\\",\\\"AI kept\\\":\\\"{{.fields_ai_kept}}\\\",\\\"corrected\\\":\\\"{{.fields_corrected}}\\\",\\\"wish\\\":\\\"{{.fields_wish}}\\\",\\\"wish met\\\":\\\"{{.fields_wish_met}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "table",
+   "title": "Grocery lists made",
+   "description": "Recipes, excluded recipes, items and items to check",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"service\"} | json | __error__=\"\" | fields_event=\"groceries.made\" | line_format \"{\\\"recipes\\\":\\\"{{.fields_recipes}}\\\",\\\"excluded\\\":\\\"{{.fields_excluded}}\\\",\\\"items\\\":\\\"{{.fields_items}}\\\",\\\"to check\\\":\\\"{{.fields_to_check}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "table",
+   "title": "Chat answers",
+   "description": "Action chosen, whether something changed, whether the user must confirm, whether the AI answered",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 25,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=\"service\"} | json | __error__=\"\" | fields_event=\"chat.answered\" | line_format \"{\\\"action\\\":\\\"{{.fields_action}}\\\",\\\"changed\\\":\\\"{{.fields_changed}}\\\",\\\"confirm\\\":\\\"{{.fields_to_confirm}}\\\",\\\"AI\\\":\\\"{{.fields_ai}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "table",
+   "title": "Failures",
+   "description": "request.failed and other errors of the service and pipeline",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 25,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=~\"service|pipeline\"} | json | __error__=\"\" | level=~\"WARN|ERROR\" | line_format \"{\\\"source\\\":\\\"{{.source}}\\\",\\\"event\\\":\\\"{{.fields_event}}\\\",\\\"error\\\":\\\"{{.fields_error}}\\\",\\\"reason\\\":\\\"{{.fields_reason}}\\\"}\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "\u2013",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line",
+      "format": "json",
+      "replace": false,
+      "keepTime": false
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "labels": true,
+       "labelTypes": true,
+       "id": true,
+       "tsNs": true,
+       "level": true,
+       "source": true,
+       "service_name": true,
+       "environment": true
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Time",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "row",
+   "title": "Search the lines",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 33,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 14,
+   "type": "logs",
+   "title": "Lines",
+   "description": "Choose the part and level above; type a request id or any text in Search to follow one request",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 34,
+    "w": 24,
+    "h": 14
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=\"ai-food-creative\", source=~\"$source\"} |~ \"$level\" |~ \"$search\"",
+     "legendFormat": "",
+     "queryType": "range",
+     "maxLines": 1000,
+     "refId": "A"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "No data",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#9c9c9c",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   }
+  }
+ ]
+}
